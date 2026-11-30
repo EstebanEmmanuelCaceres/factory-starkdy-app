@@ -25,7 +25,16 @@ api.interceptors.request.use((config) => {
 // ── Interceptor de RESPONSE: manejar errores 401 y formatear validation errors ───────────────
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    // En descargas (responseType: 'blob') el error también llega como Blob: se lee para mostrar el mensaje real
+    if (error.response?.data instanceof Blob) {
+      try {
+        error.response.data = JSON.parse(await error.response.data.text())
+      } catch {
+        // no era JSON: se deja el mensaje genérico
+      }
+    }
+
     if (error.response?.status === 401 && typeof window !== 'undefined') {
       localStorage.removeItem('auth_token')
       localStorage.removeItem('auth_user')

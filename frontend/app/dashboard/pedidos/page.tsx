@@ -43,6 +43,7 @@ import ImagePedido from '@/components/ImagePedido/ImagePedido'
 import { CreatePedidoModal } from '@/components/CreatePedidoModal'
 import { ReposicionModal, REPOSICION_MODAL_ID } from '@/components/Reposicion/ReposicionModal'
 import BotonReponer from '@/components/Reposicion/BotonReponer'
+import BotonRemito from '@/components/Remito/BotonRemito'
 import ReposicionBadge from '@/components/Reposicion/ReposicionBadge'
 import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLineaResumen'
 import { useModalContext } from '@/components/Modal/context/ModalContext'
@@ -425,6 +426,12 @@ export default function PedidosPage() {
 
   const handleOpenCreateModal = () => {
     openModal('create-pedido')
+  }
+
+  // Tras generar un remito el pedido pasa a tener "Descargar" en vez de "Generar", sin recargar la lista
+  const handleRemitoGenerado = (pedidoId: number) => {
+    setPedidos((prev) => prev.map((p) => (p.id === pedidoId ? { ...p, remito_exists: true } : p)))
+    showNotification('Remito generado correctamente')
   }
 
   const handleReponer = (pedido: Pedido) => {
@@ -1421,6 +1428,7 @@ export default function PedidosPage() {
                           👁️ <span className="text-xs">Ver</span>
                         </button>
                         <BotonReponer pedido={pedido} onClick={handleReponer} />
+                        <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} />
                         {!isOperario && (
                           <button
                             onClick={() => handleDelete(pedido.id)}
@@ -1630,6 +1638,7 @@ export default function PedidosPage() {
                                 👁️
                               </button>
                               <BotonReponer pedido={pedido} onClick={handleReponer} variante="icono" />
+                              <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} variante="icono" />
                               {!isOperario && (
                                 <button
                                   onClick={() => handleDelete(pedido.id)}

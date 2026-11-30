@@ -91,6 +91,7 @@ class PedidoController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+            ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
                 'pedidoOrigen:id,codigo',
                 'cliente:id,nombre_empresa,nombre_cliente,telefono',
@@ -427,7 +428,7 @@ class PedidoController extends Controller
             'comentarios.imagenes:id,comentario_id,url',
             'pedidoOrigen:id,codigo',
             'reposiciones:id,codigo,pedido_origen_id,motivo_reposicion,created_at',
-        ])->find($id);
+        ])->withExists('remito')->find($id);
 
         if (!$pedido) {
             return response()->json([
