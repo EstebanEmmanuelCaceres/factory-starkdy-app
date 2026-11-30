@@ -11,7 +11,14 @@ class TiendanubeWebhooks extends Command
 
     protected $description = 'Lista, registra o borra los webhooks de Tiendanube (usa TIENDANUBE_WEBHOOK_URL del .env)';
 
-    private const EVENTOS = ['order/created', 'order/paid', 'order/cancelled'];
+    private const EVENTOS = [
+        'order/created',
+        'order/paid',
+        'order/cancelled',
+        'product/created',
+        'product/updated',
+        'product/deleted',
+    ];
 
     public function handle(TiendanubeClient $client): int
     {

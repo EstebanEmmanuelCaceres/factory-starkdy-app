@@ -1,11 +1,25 @@
 import api from './api'
 import type { ProductImage } from './entities/productImages'
-import type { AtributoProducto } from './entities/atributos'
+import type { AtributoProducto, ValoresAtributos } from './entities/atributos'
+
+export interface ProductVariant {
+  id: number
+  producto_id: number
+  tiendanube_variant_id?: string | null
+  sku?: string | null
+  valores: ValoresAtributos
+  precio: number | null
+  precio_promocional: number | null
+  stock: number | null
+  activo: boolean
+}
 
 export interface Product {
   id: number
   nombre: string
   sku?: string | null
+  tiendanube_product_id?: string | null
+  tiendanube_handle?: string | null
   descripcion: string | null
   created_at: string
   updated_at: string
@@ -13,6 +27,7 @@ export interface Product {
   imagen_principal?: ProductImage | null
   precio: number | null
   atributos: AtributoProducto[]
+  variantes?: ProductVariant[]
 }
 
 export interface CreateProductInput {

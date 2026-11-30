@@ -16,7 +16,7 @@ class ProductoController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Producto::with(['imagenes', 'imagenPrincipal']);
+        $query = Producto::with(['imagenes', 'imagenPrincipal', 'variantes']);
 
         // Búsqueda opcional por nombre, SKU o término general
         if ($request->has('nombre') && !empty($request->input('nombre'))) {
@@ -67,7 +67,7 @@ class ProductoController extends Controller
         return response()->json([
             'status' => 'success',
             'message' => 'Producto creado correctamente',
-            'data' => $producto->load(['imagenes', 'imagenPrincipal'])
+            'data' => $producto->load(['imagenes', 'imagenPrincipal', 'variantes'])
         ], 201);
     }
 
@@ -76,7 +76,7 @@ class ProductoController extends Controller
      */
     public function show($id): JsonResponse
     {
-        $producto = Producto::with(['imagenes', 'imagenPrincipal'])->find($id);
+        $producto = Producto::with(['imagenes', 'imagenPrincipal', 'variantes'])->find($id);
 
         if (!$producto) {
             return response()->json([
@@ -127,7 +127,7 @@ class ProductoController extends Controller
         return response()->json([
             'status' => 'success',
             'message' => 'Producto actualizado correctamente',
-            'data' => $producto
+            'data' => $producto->load(['imagenes', 'imagenPrincipal', 'variantes'])
         ]);
     }
 

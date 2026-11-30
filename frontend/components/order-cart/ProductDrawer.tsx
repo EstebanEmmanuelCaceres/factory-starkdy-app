@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useForm } from 'react-hook-form'
 import type { Product } from '@/lib/products'
 import { AtributosLineaFields } from '@/components/PedidoAtributos/AtributosLineaFields'
-import { atributosDelPedido, normalizarValores, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
+import { atributosDelPedido, buscarVariante, normalizarValores, precioDeVariante, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
 import { OrderLine, getDefaultLine } from './Types'
 
 interface ProductDrawerProps {
@@ -21,6 +21,13 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
     const isClosingRef = useRef(false)
     const isEditing = Boolean(initialLine)
 
+    const defaultAttrs = valoresPorDefecto(product)
+    const tieneAtributoCantidad = (product.atributos ?? []).some((a) => a.tipo === 'opciones' && a.clave === 'cantidad')
+    const defaultVariante = buscarVariante(product, defaultAttrs)
+    const defaultPrecioVariante = precioDeVariante(defaultVariante)
+    const defaultQty = tieneAtributoCantidad ? 1 : 10
+    const defaultUnitPrice = defaultPrecioVariante != null && defaultPrecioVariante > 0 ? defaultPrecioVariante : product.precio
+
     // Borrador local de la línea: recién se suma o actualiza al confirmar
     const { register, handleSubmit, setValue, watch } = useForm<OrderLine>({
         defaultValues: initialLine
@@ -29,19 +36,38 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
                 totalPrice: initialLine.totalPrice ?? (initialLine.unitPriceOverride != null ? initialLine.unitPriceOverride * initialLine.quantity : null)
             }
             : {
-                ...getDefaultLine(product.id, product.precio),
-                attributes: valoresPorDefecto(product)
+                ...getDefaultLine(product.id, defaultUnitPrice, defaultQty),
+                totalPrice: defaultVariante
+                    ? (defaultPrecioVariante != null && defaultPrecioVariante > 0 ? defaultPrecioVariante * defaultQty : null)
+                    : (product.precio != null ? product.precio * defaultQty : null),
+                attributes: defaultAttrs
             },
     })
     const quantity = watch('quantity')
     const attributes = watch('attributes')
     const totalPrice = watch('totalPrice')
     const tieneAtributos = atributosDelPedido(product).length > 0
+    const varianteActual = buscarVariante(product, attributes)
+    const precioVarianteActual = precioDeVariante(varianteActual)
+    const combinacionSinPrecio = varianteActual != null && (precioVarianteActual == null || precioVarianteActual <= 0)
+
     const setQuantity = (n: number) => {
         const nextQty = Math.max(1, n)
         setValue('quantity', nextQty, { shouldDirty: true })
-        if (product.precio != null && totalPrice == null) {
+        if (precioVarianteActual != null && precioVarianteActual > 0) {
+            setValue('totalPrice', precioVarianteActual * nextQty, { shouldDirty: true })
+        } else if (product.precio != null && totalPrice == null) {
             setValue('totalPrice', product.precio * nextQty, { shouldDirty: true })
+        }
+    }
+
+    const handleAttributesChange = (valores: Record<string, string>) => {
+        setValue('attributes', valores, { shouldDirty: true })
+        const siguienteVariante = buscarVariante(product, valores)
+        if (siguienteVariante) {
+            const p = precioDeVariante(siguienteVariante)
+            const qty = quantity || 1
+            setValue('totalPrice', p != null && p > 0 ? p * qty : null, { shouldDirty: true })
         }
     }
 
@@ -184,8 +210,13 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
                             <AtributosLineaFields
                                 product={product}
                                 value={attributes}
-                                onChange={(valores) => setValue('attributes', valores, { shouldDirty: true })}
+                                onChange={handleAttributesChange}
                             />
+                            {combinacionSinPrecio && (
+                                <p className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                                    Esta combinación figura sin precio en catálogo ($0). Podés cargar el valor acordado manualmente abajo.
+                                </p>
+                            )}
                         </section>
                     )}
                     {/* Notas / Observaciones opcionales del producto */}

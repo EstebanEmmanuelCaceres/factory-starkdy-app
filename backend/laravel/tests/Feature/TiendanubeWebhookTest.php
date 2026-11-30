@@ -274,7 +274,7 @@ class TiendanubeWebhookTest extends TestCase
     {
         Http::fake();
 
-        $this->webhook('product/updated')->assertOk()->assertJsonPath('status', 'ignored');
+        $this->webhook('category/updated')->assertOk()->assertJsonPath('status', 'ignored');
 
         $this->assertSame(0, Pedido::count());
         Http::assertNothingSent();

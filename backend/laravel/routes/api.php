@@ -116,6 +116,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('pedidos', [PedidoController::class, 'index']);
     Route::post('pedidos', [PedidoController::class, 'store']);
     Route::get('pedidos/completados-por-cobrar', [PedidoController::class, 'completadosPorCobrar']);
+    Route::get('pedidos/completados-sin-datos', [PedidoController::class, 'completadosSinDatos']);
     Route::get('pedidos/despacho', [PedidoController::class, 'listosParaDespacho']);
     // 'progreso' va antes de {id} para que no se tome como un id
     Route::get('pedidos/progreso', [PedidoController::class, 'progresos']);
@@ -127,6 +128,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('pedidos/{id}/generar-tareas', [PedidoController::class, 'generarTareasManual']);
     Route::post('pedidos/{id}/reposicion', [PedidoController::class, 'crearReposicion']); // admin y encargado/a
     Route::post('pedidos/{id}/productos/{productoId}/completar-etapas', [PedidoController::class, 'completarEtapasProducto']);
+    Route::post('pedidos/{id}/productos/{productoId}/regenerar-etapas', [PedidoController::class, 'regenerarEtapasProducto'])->middleware('admin');
     Route::get('pedidos/{id}/comentarios', [PedidoController::class, 'getComentarios']);
     Route::post('pedidos/{id}/comentarios', [PedidoController::class, 'addComentario']);
     Route::patch('pedidos/{id}/comentarios/{comentarioId}', [PedidoController::class, 'updateComentario']);

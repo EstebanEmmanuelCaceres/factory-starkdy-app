@@ -20,6 +20,32 @@ class TiendanubeClient
         return $this->http()->get("orders/{$id}")->throw()->json();
     }
 
+    /** Producto completo (nombre, handle, atributos, variantes, imágenes). */
+    public function producto(int|string $id): array
+    {
+        return $this->http()->get("products/{$id}")->throw()->json();
+    }
+
+    /**
+     * Catálogo de productos paginado.
+     * Tiendanube responde 404 ("Last page is 0") cuando no hay más páginas: se devuelve [].
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function productos(int $pagina = 1, int $porPagina = 100): array
+    {
+        $respuesta = $this->http()->get('products', [
+            'page' => $pagina,
+            'per_page' => $porPagina,
+        ]);
+
+        if ($respuesta->status() === 404) {
+            return [];
+        }
+
+        return $respuesta->throw()->json() ?? [];
+    }
+
     /**
      * Órdenes modificadas desde una fecha (alta, pago o cancelación), una página por llamada.
      * Tiendanube responde 404 ("Last page is 0") cuando no hay resultados: se devuelve [].

@@ -19,6 +19,8 @@ class Producto extends Model
     protected $fillable = [
         'nombre',
         'sku',
+        'tiendanube_product_id',
+        'tiendanube_handle',
         'descripcion',
         'precio',
         'atributos',
@@ -73,6 +75,14 @@ class Producto extends Model
         return $this->belongsToMany(Etapa::class, 'etapas_productos', 'producto_id', 'etapa_id')
             ->withPivot(['id', 'orden'])
             ->withTimestamps();
+    }
+
+    /**
+     * Relación Uno a Muchos con Variantes (permutaciones de atributos con precio exacto).
+     */
+    public function variantes(): HasMany
+    {
+        return $this->hasMany(ProductoVariante::class, 'producto_id')->orderBy('id', 'asc');
     }
 
     /**

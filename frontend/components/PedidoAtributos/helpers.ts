@@ -1,5 +1,5 @@
 import { estaHabilitado, type AtributoOpciones, type AtributoTexto, type ValoresAtributos } from '@/lib/entities/atributos'
-import type { Product } from '@/lib/products'
+import type { Product, ProductVariant } from '@/lib/products'
 
 // Las mismas reglas que aplica el backend en App\Services\PedidoLineasService
 
@@ -52,4 +52,37 @@ export const resumenAtributos = (product: Pick<Product, 'atributos'> | null | un
       etiqueta: definiciones.find((a) => a.clave === clave)?.etiqueta ?? clave,
       valor,
     }))
+}
+
+// Busca la variante que coincide con los atributos de tipo 'opciones' elegidos.
+export const buscarVariante = (
+  product: Pick<Product, 'atributos' | 'variantes'> | null | undefined,
+  valores: ValoresAtributos = {}
+): ProductVariant | null => {
+  const variantes = product?.variantes ?? []
+  if (variantes.length === 0) return null
+
+  const clavesOpciones = (product?.atributos ?? [])
+    .filter((a): a is AtributoOpciones => a.tipo === 'opciones')
+    .map((a) => a.clave)
+
+  if (clavesOpciones.length === 0) {
+    return variantes[0] ?? null
+  }
+
+  return (
+    variantes.find((v) => {
+      const vVals = v.valores ?? {}
+      return clavesOpciones.every((clave) => (vVals[clave] ?? '') === (valores[clave] ?? ''))
+    }) ?? null
+  )
+}
+
+// Precio vigente de una variante (prioriza promocional > 0 sobre precio regular).
+export const precioDeVariante = (variante: ProductVariant | null): number | null => {
+  if (!variante) return null
+  if (variante.precio_promocional != null && variante.precio_promocional > 0) {
+    return variante.precio_promocional
+  }
+  return variante.precio ?? null
 }
