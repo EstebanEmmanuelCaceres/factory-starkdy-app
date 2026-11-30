@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\EtapaController;
 use App\Http\Controllers\Api\EtapaProductoController;
 use App\Http\Controllers\Api\ClienteController;
 use App\Http\Controllers\Api\PedidoController;
+use App\Http\Controllers\Api\RemitoController;
 use App\Http\Controllers\Api\ResponsabilidadController;
 use App\Http\Controllers\Api\ResponsableEtapaController;
 use App\Http\Controllers\Api\OperarioTaskController;
@@ -127,6 +128,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('pedidos/{id}', [PedidoController::class, 'destroy']);
     Route::post('pedidos/{id}/generar-tareas', [PedidoController::class, 'generarTareasManual']);
     Route::post('pedidos/{id}/reposicion', [PedidoController::class, 'crearReposicion']); // admin y encargado/a
+    Route::post('pedidos/{id}/remito', [RemitoController::class, 'store']); // genera el PDF una sola vez, admin y encargado/a
+    Route::get('pedidos/{id}/remito', [RemitoController::class, 'show']);   // descarga el PDF guardado
     Route::post('pedidos/{id}/productos/{productoId}/completar-etapas', [PedidoController::class, 'completarEtapasProducto']);
     Route::post('pedidos/{id}/productos/{productoId}/regenerar-etapas', [PedidoController::class, 'regenerarEtapasProducto'])->middleware('admin');
     Route::get('pedidos/{id}/comentarios', [PedidoController::class, 'getComentarios']);

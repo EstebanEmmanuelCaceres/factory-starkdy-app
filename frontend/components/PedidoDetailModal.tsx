@@ -24,6 +24,7 @@ import { useModalContext } from '@/components/Modal/context/ModalContext'
 import ClientDetailModal, { CLIENT_DETAIL_MODAL_ID } from '@/components/ClientDetailModal'
 import ImageLightbox, { type LightboxImage } from '@/components/ImageLightbox'
 import BotonReponer from '@/components/Reposicion/BotonReponer'
+import BotonRemito from '@/components/Remito/BotonRemito'
 
 const PEDIDO_DETAIL_MODAL_ID = 'pedido-detail'
 
@@ -695,6 +696,19 @@ export default function PedidoDetailModal({
               {onOpenReposicion && (
                 <BotonReponer pedido={currentPedido} onClick={onOpenReposicion} variante="detalle" />
               )}
+              {/* Remito en PDF: solo pedidos completados, admin y encargado/a (el propio botón lo controla) */}
+              <BotonRemito
+                pedido={currentPedido}
+                variante="detalle"
+                onGenerado={() => {
+                  const actualizado = { ...currentPedido, remito_exists: true }
+                  setCurrentPedido(actualizado)
+                  if (onUpdatePedido) onUpdatePedido(actualizado)
+                  showNotification('✓ Remito generado')
+                }}
+                onError={setError}
+              />
+
               {onOpenEdit && isAuthorizedRole && !isOperario && (
                 <button
                   type="button"
