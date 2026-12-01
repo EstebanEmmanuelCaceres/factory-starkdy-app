@@ -63,7 +63,7 @@ export interface Pedido {
   user_id: number
   codigo: string
   estado: string
-  prioridad: 'baja' | 'normal' | 'alta' | 'critica'
+  prioridad: 'normal' | 'alta'
   fecha_entrega: string | null
   precio: number | null
   comentario?: string | null
@@ -73,6 +73,13 @@ export interface Pedido {
   // TODO: Destacar en la UI los pedidos con origen === 'tiendanube' (ej. badge "Tiendanube" o tag en la tabla y filtros)
   origen?: string
   tiendanube_order_id?: string | null
+  // 'reposicion' = pedido que se vuelve a hacer porque el original llegó mal (ver lib/entities/reposiciones)
+  tipo?: 'venta' | 'reposicion'
+  pedido_origen_id?: number | null
+  motivo_reposicion?: string | null
+  pedido_origen?: { id: number; codigo: string } | null
+  // true si ya se generó el remito en PDF (listado y detalle); el botón dice "Generar" o "Descargar" según esto
+  remito_exists?: boolean
   created_at: string
   updated_at: string
   cliente?: Cliente
@@ -134,7 +141,7 @@ export interface CreatePedidoInput {
   cliente_id?: number | null
   cliente?: any
   codigo: string
-  prioridad: 'baja' | 'normal' | 'alta' | 'critica'
+  prioridad: 'normal' | 'alta'
   fecha_entrega?: string | null
   precio?: number | null
   comentario?: string | null
@@ -152,7 +159,7 @@ export interface UpdatePedidoInput {
   cliente_id?: number
   codigo?: string
   estado?: string
-  prioridad?: 'baja' | 'normal' | 'alta' | 'critica'
+  prioridad?: 'normal' | 'alta'
   fecha_entrega?: string | null
   precio?: number | null
   comentario?: string | null
@@ -210,6 +217,20 @@ export async function completarEtapasProducto(pedidoId: number, productoId: numb
     data: { completadas: number; estado: string; progreso: ProgresoPedido }
   }>(`/pedidos/${pedidoId}/productos/${productoId}/completar-etapas`)
   return data.data
+}
+
+// Aplica al pedido las etapas que el producto tiene configuradas hoy (solo admin, en cualquier estado del pedido)
+export async function regenerarEtapasProducto(pedidoId: number, productoId: number): Promise<{
+  actualizado: boolean
+  estado: string
+  message: string
+}> {
+  const { data } = await api.post<{
+    status: string
+    message: string
+    data: { actualizado: boolean; estado: string }
+  }>(`/pedidos/${pedidoId}/productos/${productoId}/regenerar-etapas`)
+  return { ...data.data, message: data.message }
 }
 
 export async function updatePedido(id: number, input: UpdatePedidoInput): Promise<Pedido> {
@@ -309,6 +330,21 @@ export async function cambiarEstadoPedidos(ids: number[], estado: string): Promi
 
 export async function fetchCompletadosPorCobrar(): Promise<Pedido[]> {
   const { data } = await api.get<{ status: string; data: Pedido[] }>('/pedidos/completados-por-cobrar')
+  return data.data
+}
+
+// Pedido completado al que le faltan datos de envío del cliente (GET /pedidos/completados-sin-datos)
+export interface PedidoSinDatos {
+  id: number
+  codigo: string
+  created_at: string | null
+  cliente: { id: number; nombre_cliente: string; nombre_empresa: string | null } | null
+  vendedor: { id: number; name: string } | null
+  datos_faltantes: { clave: string; etiqueta: string }[]
+}
+
+export async function fetchCompletadosSinDatos(): Promise<PedidoSinDatos[]> {
+  const { data } = await api.get<{ status: string; data: PedidoSinDatos[] }>('/pedidos/completados-sin-datos')
   return data.data
 }
 

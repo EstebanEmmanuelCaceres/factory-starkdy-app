@@ -93,7 +93,7 @@ export const Modal = ({
                     <button
                         type="button"
                         onClick={closeModal}
-                        className="absolute top-4 right-4 z-10 text-slate-400 hover:text-white hover:bg-slate-800/80 p-2 rounded-xl transition cursor-pointer flex items-center justify-center"
+                        className="absolute top-3 right-3 sm:top-4 sm:right-4 z-30 text-slate-300 hover:text-white bg-slate-900/70 hover:bg-slate-800/90 backdrop-blur-sm p-2 rounded-xl transition cursor-pointer flex items-center justify-center"
                         title="Cerrar modal"
                         aria-label="Cerrar modal"
                     >

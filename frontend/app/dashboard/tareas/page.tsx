@@ -13,6 +13,7 @@ import {
   completeOperarioTask
 } from '@/lib/operario_tasks'
 import { assignTask, type ResponsableEtapa } from '@/lib/responsable_etapas'
+import { fetchCategorias, type Categoria } from '@/lib/entities/categorias'
 import { getStoredUser, fetchUsers, type User } from '@/lib/auth'
 import { type Pedido } from '@/lib/pedidos'
 import PedidoDetailModal from '@/components/PedidoDetailModal'
@@ -72,10 +73,24 @@ const taskMatchesSearch = (t: ResponsableEtapa, query: string) => {
   return campos.some((campo) => campo && normalizeText(campo).includes(q))
 }
 
+// Categorías asociadas a la etapa de la tarea
+const getTaskCategories = (t: ResponsableEtapa): Categoria[] =>
+  t.etapa?.categorias ??
+  (t as any).etapa_producto?.etapa?.categorias ??
+  t.etapaProducto?.etapa?.categorias ??
+  []
+
+const taskMatchesCategory = (t: ResponsableEtapa, categoriaId: number | null) => {
+  if (categoriaId === null) return true
+  return getTaskCategories(t).some((cat) => Number(cat.id) === categoriaId)
+}
+
 export default function TareasPage() {
   const [tasks, setTasks] = useState<ResponsableEtapa[]>([])
   const [operarios, setOperarios] = useState<User[]>([])
+  const [categorias, setCategorias] = useState<Categoria[]>([])
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null)
+  const [selectedCategoriaId, setSelectedCategoriaId] = useState<number | null>(null)
   const [currentUser, setCurrentUser] = useState<User | null>(null)
   const { open: openModal, close: closeModal } = useModalContext()
 
@@ -114,6 +129,13 @@ export default function TareasPage() {
     setActivePage(1)
   }
 
+  const handleCategoriaChange = (categoriaIdStr: string) => {
+    const newCatId = categoriaIdStr ? parseInt(categoriaIdStr, 10) : null
+    setSelectedCategoriaId(Number.isNaN(newCatId) ? null : newCatId)
+    setActivePage(1)
+    setBlockedPage(1)
+  }
+
   const loadData = async (
     overrideUserId?: number | null,
     options?: { silent?: boolean; resetPagination?: boolean }
@@ -130,8 +152,12 @@ export default function TareasPage() {
       const user = getStoredUser()
       setCurrentUser(user)
 
-      const usersData = await fetchUsers()
+      const [usersData, categoriasData] = await Promise.all([
+        fetchUsers(),
+        fetchCategorias().catch(() => [] as Categoria[])
+      ])
       setOperarios(usersData)
+      setCategorias(categoriasData)
 
       let targetUserId = overrideUserId !== undefined ? overrideUserId : selectedUserId
       if (user?.role === 'encargado') {
@@ -436,12 +462,17 @@ export default function TareasPage() {
         })
 
       const nextActiveCount = next.filter(
-        (t) => (t.estado === 'pendiente' || t.estado === 'en_progreso') && taskMatchesSearch(t, searchQuery)
+        (t) =>
+          (t.estado === 'pendiente' || t.estado === 'en_progreso') &&
+          taskMatchesCategory(t, selectedCategoriaId) &&
+          taskMatchesSearch(t, searchQuery)
       ).length
       const maxActivePage = Math.max(1, Math.ceil(nextActiveCount / PAGE_SIZE))
       setActivePage((currPage) => Math.min(currPage, maxActivePage))
 
-      const nextBlockedCount = next.filter((t) => t.estado === 'bloqueada').length
+      const nextBlockedCount = next.filter(
+        (t) => t.estado === 'bloqueada' && taskMatchesCategory(t, selectedCategoriaId)
+      ).length
       const maxBlockedPage = Math.max(1, Math.ceil(nextBlockedCount / PAGE_SIZE))
       setBlockedPage((currPage) => Math.min(currPage, maxBlockedPage))
 
@@ -540,11 +571,20 @@ export default function TareasPage() {
   }
 
   // Filtrado de tareas
-  // El buscador solo filtra las Pendientes activas; las Bloqueadas se muestran todas
+  // La categoría filtra tanto Pendientes activas como Bloqueadas; el buscador filtra solo las Pendientes activas
   const activeTasks = tasks.filter(
-    t => (t.estado === 'pendiente' || t.estado === 'en_progreso') && taskMatchesSearch(t, searchQuery)
+    t =>
+      (t.estado === 'pendiente' || t.estado === 'en_progreso') &&
+      taskMatchesCategory(t, selectedCategoriaId) &&
+      taskMatchesSearch(t, searchQuery)
   )
-  const blockedTasks = tasks.filter(t => t.estado === 'bloqueada')
+  const blockedTasks = tasks.filter(
+    t => t.estado === 'bloqueada' && taskMatchesCategory(t, selectedCategoriaId)
+  )
+  const selectedCategoriaNombre =
+    selectedCategoriaId !== null
+      ? categorias.find((c) => c.id === selectedCategoriaId)?.nombre ?? null
+      : null
 
   const visibleActiveTasks = activeTasks.slice((activePage - 1) * PAGE_SIZE, activePage * PAGE_SIZE)
   const visibleBlockedTasks = blockedTasks.slice((blockedPage - 1) * PAGE_SIZE, blockedPage * PAGE_SIZE)
@@ -680,7 +720,13 @@ export default function TareasPage() {
             {renderSearchInput('')}
           </div>
           <div className="p-6 text-sm text-slate-500 italic text-center">
-            {searchText ? `No hay tareas activas que coincidan con "${searchText}".` : 'No hay tareas activas pendientes.'}
+            {searchText && selectedCategoriaNombre
+              ? `No hay tareas activas en "${selectedCategoriaNombre}" que coincidan con "${searchText}".`
+              : searchText
+                ? `No hay tareas activas que coincidan con "${searchText}".`
+                : selectedCategoriaNombre
+                  ? `No hay tareas activas pendientes en la categoría "${selectedCategoriaNombre}".`
+                  : 'No hay tareas activas pendientes.'}
           </div>
         </div>
       ) : (
@@ -883,7 +929,9 @@ export default function TareasPage() {
 
       {blockedTasks.length === 0 ? (
         <div className="bg-slate-900/50 border border-slate-800/80 rounded-xl p-6 text-sm text-slate-500 italic text-center">
-          No hay tareas pendientes bloqueadas.
+          {selectedCategoriaNombre
+            ? `No hay tareas pendientes bloqueadas en la categoría "${selectedCategoriaNombre}".`
+            : 'No hay tareas pendientes bloqueadas.'}
         </div>
       ) : (
         <>
@@ -1053,9 +1101,29 @@ export default function TareasPage() {
             )}
           </div>
 
-          {!isEncargado && (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-              {/* Desplegable para filtrar por usuario */}
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
+            {/* Desplegable para filtrar por categoría de tarea */}
+            <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 shadow-inner min-w-0 w-full sm:w-auto">
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">
+                🏷️ Categoría:
+              </span>
+              <select
+                value={selectedCategoriaId ?? ''}
+                onChange={(e) => handleCategoriaChange(e.target.value)}
+                className="bg-transparent text-sm font-extrabold text-blue-400 focus:outline-none cursor-pointer w-full"
+                aria-label="Filtrar por categoría de tarea"
+              >
+                <option value="" className="bg-slate-900 text-slate-300">Todas las categorías</option>
+                {categorias.map((cat) => (
+                  <option key={cat.id} value={cat.id} className="bg-slate-900 text-white">
+                    {cat.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!isEncargado && (
+              /* Desplegable para filtrar por usuario */
               <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 shadow-inner min-w-0 w-full sm:w-auto">
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">
                   👤 {isManager ? 'Filtrar por Operario:' : 'Ver tareas de:'}
@@ -1073,20 +1141,27 @@ export default function TareasPage() {
                   ))}
                 </select>
               </div>
+            )}
 
-              {selectedUserId !== null && (
-                <button
-                  onClick={() => {
+            {(selectedCategoriaId !== null || (!isEncargado && selectedUserId !== null)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const shouldReloadUser = !isEncargado && selectedUserId !== null
+                  setSelectedCategoriaId(null)
+                  setActivePage(1)
+                  setBlockedPage(1)
+                  if (shouldReloadUser) {
                     setSelectedUserId(null)
                     loadData(null)
-                  }}
-                  className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3.5 py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1 shrink-0"
-                >
-                  <span>🔄</span> Limpiar filtro
-                </button>
-              )}
-            </div>
-          )}
+                  }
+                }}
+                className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3.5 py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+              >
+                <span>🔄</span> Limpiar filtro
+              </button>
+            )}
+          </div>
         </div>
 
         {/* TAREAS DE PRODUCCIÓN */}

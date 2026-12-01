@@ -17,6 +17,11 @@ use App\Services\PedidoWorkflowService;
 use App\Services\PedidoLineasService;
 use App\Services\PedidoProgresoService;
 use App\Services\LocalStorageService;
+use App\Services\ReposicionService;
+use App\Http\Requests\CrearReposicionRequest;
+use App\Http\Resources\ReposicionResource;
+use App\Http\Resources\PedidoSinDatosResource;
+use App\Repositories\PedidoRepository;
 use App\Models\User;
 use App\Http\Resources\ProgresoPedidoResource;
 use Illuminate\Support\Collection;
@@ -24,7 +29,7 @@ use Illuminate\Support\Collection;
 class PedidoController extends Controller
 {
     public const ESTADOS = [
-        'pendiente', 'listo_para_produccion', 'en_progreso', 'completado', 'completado_pd',
+        'pendiente', 'listo_para_produccion', 'en_progreso', 'completado',
         'enviado', 'enviado_faltante', 'cancelado',
     ];
 
@@ -39,6 +44,7 @@ class PedidoController extends Controller
         PedidoProgresoService $progresoService,
         private PedidoLineasService $lineasService,
         private LocalStorageService $storageService,
+        private ReposicionService $reposicionService,
     ) {
         $this->workflowService = $workflowService;
         $this->progresoService = $progresoService;
@@ -84,8 +90,10 @@ class PedidoController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+            ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
+                'pedidoOrigen:id,codigo',
                 'cliente:id,nombre_empresa,nombre_cliente,telefono',
                 'user:id,name',
                 'productos',
@@ -122,6 +130,11 @@ class PedidoController extends Controller
             $query->where('prioridad', $request->input('prioridad'));
         }
 
+        // Filtro por tipo: 'venta' o 'reposicion'
+        if (in_array($request->input('tipo'), [Pedido::TIPO_VENTA, Pedido::TIPO_REPOSICION], true)) {
+            $query->where('tipo', $request->input('tipo'));
+        }
+
         // Filtro por estado
         if ($request->has('estado') && !empty($request->input('estado'))) {
             $estadoInput = $request->input('estado');
@@ -129,7 +142,6 @@ class PedidoController extends Controller
                 $query->whereHas('ultimoEstado', function ($q) {
                     $q->whereNotIn('estado', [
                         'completado',
-                        'completado_pd',
                         'finalizado',
                         'cancelado',
                         'enviado',
@@ -146,7 +158,6 @@ class PedidoController extends Controller
             $query->whereHas('ultimoEstado', function ($q) {
                 $q->whereNotIn('estado', [
                     'completado',
-                    'completado_pd',
                     'finalizado',
                     'cancelado',
                     'enviado',
@@ -255,7 +266,7 @@ class PedidoController extends Controller
             'cliente.saldo' => 'nullable|numeric',
             'cliente.observaciones' => 'nullable|string',
             'codigo' => 'required|string|max:255|unique:pedidos,codigo',
-            'prioridad' => 'required|string|in:baja,normal,alta,critica',
+            'prioridad' => 'required|string|in:' . implode(',', Pedido::PRIORIDADES),
             'fecha_entrega' => 'required|date',
             'precio' => 'required|numeric|min:0',
             'comentario' => 'nullable|string',
@@ -415,7 +426,9 @@ class PedidoController extends Controller
             'comentarios',
             'comentarios.user:id,name',
             'comentarios.imagenes:id,comentario_id,url',
-        ])->find($id);
+            'pedidoOrigen:id,codigo',
+            'reposiciones:id,codigo,pedido_origen_id,motivo_reposicion,created_at',
+        ])->withExists('remito')->find($id);
 
         if (!$pedido) {
             return response()->json([
@@ -473,7 +486,7 @@ class PedidoController extends Controller
             'cliente_id' => 'sometimes|required|exists:clientes,id',
             'codigo' => 'sometimes|required|string|max:255|unique:pedidos,codigo,' . $pedido->id,
             'estado' => 'sometimes|required|string',
-            'prioridad' => 'sometimes|required|string|in:baja,normal,alta,critica',
+            'prioridad' => 'sometimes|required|string|in:' . implode(',', Pedido::PRIORIDADES),
             'fecha_entrega' => 'sometimes|nullable|date',
             'precio' => 'sometimes|nullable|numeric|min:0',
             'comentario' => 'sometimes|nullable|string',
@@ -500,6 +513,9 @@ class PedidoController extends Controller
         if ($errorLineas) {
             return $errorLineas;
         }
+
+        // Una reposición no cambia de precio, cliente ni código (lanza 422)
+        $this->reposicionService->validarEdicion($pedido, $request->only(['precio', 'cliente_id', 'codigo']));
 
         $updateData = $request->only(['cliente_id', 'codigo', 'estado', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'user_id', 'vendedor_id']);
         // 'descripcion' es un alias de 'comentario'
@@ -536,6 +552,21 @@ class PedidoController extends Controller
             'message' => 'Pedido actualizado correctamente',
             'data' => $pedido
         ]);
+    }
+
+    /**
+     * Crear una reposición del pedido: se vuelve a hacer porque llegó mal (no es una venta).
+     * El contrato de entrada está en CrearReposicionRequest y las reglas en ReposicionService.
+     */
+    public function crearReposicion(CrearReposicionRequest $request, int $id): JsonResponse
+    {
+        $reposicion = $this->reposicionService->crear($id, $request->datos(), $request->user());
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Reposición {$reposicion->codigo} creada",
+            'data' => (new ReposicionResource($reposicion))->resolve($request),
+        ], 201);
     }
 
     /**
@@ -841,6 +872,31 @@ class PedidoController extends Controller
     }
 
     /**
+     * Regenerar las etapas (tareas) de un producto del pedido con la configuración actual del producto.
+     * Solo admin (middleware en la ruta). Funciona en cualquier estado del pedido.
+     */
+    public function regenerarEtapasProducto($id, $productoId): JsonResponse
+    {
+        $pedido = Pedido::find($id);
+
+        if (!$pedido) {
+            return response()->json(['status' => 'error', 'message' => 'Pedido no encontrado'], 404);
+        }
+
+        if (!$pedido->productos()->where('productos.id', $productoId)->exists()) {
+            return response()->json(['status' => 'error', 'message' => 'El producto no pertenece a este pedido'], 404);
+        }
+
+        $cambio = $this->workflowService->regenerarEtapasDeProducto($pedido, (int) $productoId);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $cambio ? 'Etapas regeneradas con la última configuración del producto' : 'Las etapas ya estaban al día',
+            'data' => ['actualizado' => $cambio, 'estado' => $pedido->refresh()->estado],
+        ]);
+    }
+
+    /**
      * Completar en un solo pedido HTTP todas las etapas de un producto del pedido
      * (evita mandar una petición por etapa). Devuelve el progreso actualizado.
      */
@@ -912,7 +968,7 @@ class PedidoController extends Controller
                 'comentarios.user:id,name'
             ])
             ->whereHas('ultimoEstado', function ($q) {
-                $q->whereIn('estado', ['completado', 'completado_pd']);
+                $q->where('estado', 'completado');
             });
 
         // Restricción por rol: si es vendedor, solo sus pedidos
@@ -936,6 +992,21 @@ class PedidoController extends Controller
     }
 
     /**
+     * Pedidos completados a los que les faltan datos de envío del cliente.
+     * El vendedor ve solo los suyos; el resto de los roles, todos.
+     */
+    public function completadosSinDatos(PedidoRepository $pedidos): JsonResponse
+    {
+        $user = Auth::user();
+        $vendedorId = $user?->role?->slug === 'vendedor' ? $user->id : null;
+
+        return response()->json([
+            'status' => 'success',
+            'data' => PedidoSinDatosResource::collection($pedidos->completadosSinDatosEnvio($vendedorId))->resolve(),
+        ]);
+    }
+
+    /**
      * Obtener pedidos completados y con pago completo listos para despacho (solo admin y encargado).
      */
     public function listosParaDespacho(): JsonResponse
@@ -949,8 +1020,10 @@ class PedidoController extends Controller
             ], 403);
         }
 
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+            ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
+                'pedidoOrigen:id,codigo',
                 'cliente:id,nombre_empresa,nombre_cliente,telefono,email,dni,direccion,localidad,provincia,cp,observaciones',
                 'user:id,name',
                 'productos',
@@ -964,7 +1037,7 @@ class PedidoController extends Controller
                 'comentarios.imagenes:id,comentario_id,url',
             ])
             ->whereHas('ultimoEstado', function ($q) {
-                $q->whereIn('estado', ['completado', 'completado_pd']);
+                $q->where('estado', 'completado');
             });
 
         // Restricción por rol: si es vendedor, solo ve sus propios pedidos listos para despacho

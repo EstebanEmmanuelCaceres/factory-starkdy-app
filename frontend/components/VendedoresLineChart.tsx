@@ -191,10 +191,13 @@ export default function VendedoresLineChart() {
               📈
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
+              <h2 className="text-lg font-bold text-white tracking-tight flex flex-wrap items-center gap-2">
                 Rendimiento Diario por Vendedor
                 <span className="text-xs bg-slate-800 text-blue-400 border border-slate-700 px-2.5 py-0.5 rounded-full font-mono font-bold">
                   {metricType === 'cobros' ? 'Plata Cobrada' : 'Ventas Generadas'}
+                </span>
+                <span className="text-[11px] bg-slate-800/70 text-slate-300 border border-slate-700/80 px-2 py-0.5 rounded-full font-semibold">
+                  Lun a Vie
                 </span>
               </h2>
               <p className="text-xs text-slate-400">

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\EtapaController;
 use App\Http\Controllers\Api\EtapaProductoController;
 use App\Http\Controllers\Api\ClienteController;
 use App\Http\Controllers\Api\PedidoController;
+use App\Http\Controllers\Api\RemitoController;
 use App\Http\Controllers\Api\ResponsabilidadController;
 use App\Http\Controllers\Api\ResponsableEtapaController;
 use App\Http\Controllers\Api\OperarioTaskController;
@@ -116,7 +117,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('pedidos', [PedidoController::class, 'index']);
     Route::post('pedidos', [PedidoController::class, 'store']);
     Route::get('pedidos/completados-por-cobrar', [PedidoController::class, 'completadosPorCobrar']);
+    Route::get('pedidos/completados-sin-datos', [PedidoController::class, 'completadosSinDatos']);
     Route::get('pedidos/despacho', [PedidoController::class, 'listosParaDespacho']);
+    Route::post('pedidos/remitos/descargar', [RemitoController::class, 'lote']); // genera faltantes y baja PDF combinado, admin y encargado/a
     // 'progreso' va antes de {id} para que no se tome como un id
     Route::get('pedidos/progreso', [PedidoController::class, 'progresos']);
     Route::patch('pedidos/estado', [PedidoController::class, 'cambiarEstado']); // en lote, solo admin
@@ -125,7 +128,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('pedidos/{id}', [PedidoController::class, 'update']);
     Route::delete('pedidos/{id}', [PedidoController::class, 'destroy']);
     Route::post('pedidos/{id}/generar-tareas', [PedidoController::class, 'generarTareasManual']);
+    Route::post('pedidos/{id}/reposicion', [PedidoController::class, 'crearReposicion']); // admin y encargado/a
+    Route::post('pedidos/{id}/remito', [RemitoController::class, 'store']); // genera el PDF una sola vez, admin y encargado/a
+    Route::get('pedidos/{id}/remito', [RemitoController::class, 'show']);   // descarga el PDF guardado
     Route::post('pedidos/{id}/productos/{productoId}/completar-etapas', [PedidoController::class, 'completarEtapasProducto']);
+    Route::post('pedidos/{id}/productos/{productoId}/regenerar-etapas', [PedidoController::class, 'regenerarEtapasProducto'])->middleware('admin');
     Route::get('pedidos/{id}/comentarios', [PedidoController::class, 'getComentarios']);
     Route::post('pedidos/{id}/comentarios', [PedidoController::class, 'addComentario']);
     Route::patch('pedidos/{id}/comentarios/{comentarioId}', [PedidoController::class, 'updateComentario']);
