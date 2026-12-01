@@ -705,7 +705,7 @@ export default function PedidoDetailModal({
               </div>
             </div>
 
-            {/* Botones de acción: Reposición, Editar Pedido, Galería */}
+            {/* Botones de acción: Reposición, Remito, Editar Pedido, Galería */}
             <div className="flex flex-wrap items-center gap-2.5 justify-self-end sm:col-start-2 sm:row-start-1 lg:col-start-3">
               {onOpenReposicion && (
                 <BotonReponer pedido={currentPedido} onClick={onOpenReposicion} variante="detalle" />
@@ -722,7 +722,6 @@ export default function PedidoDetailModal({
                 }}
                 onError={setError}
               />
-
               {onOpenEdit && isAuthorizedRole && !isOperario && (
                 <button
                   type="button"
@@ -974,6 +973,14 @@ export default function PedidoDetailModal({
                             <div className="min-w-0 sm:max-w-[40%] sm:shrink-0">
                               <span className="text-sm font-bold text-white block">
                                 {prod.nombre}
+                                {prod.deleted_at && (
+                                  <span
+                                    className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 align-middle"
+                                    title="Este producto fue archivado del catálogo activo"
+                                  >
+                                    Archivado
+                                  </span>
+                                )}
                               </span>
                               {/* Cantidad bien visible: es lo primero que se mira al producir */}
                               <span className="mt-1 inline-flex items-baseline gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-blue-200">

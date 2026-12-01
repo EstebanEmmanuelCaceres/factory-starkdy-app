@@ -26,10 +26,10 @@ class ProductoImagen extends Model
     ];
 
     /**
-     * Relación pertenencia a Producto.
+     * Relación pertenencia a Producto (incluyendo dados de baja con soft delete).
      */
     public function producto(): BelongsTo
     {
-        return $this->belongsTo(Producto::class, 'producto_id');
+        return $this->belongsTo(Producto::class, 'producto_id')->withTrashed();
     }
 }

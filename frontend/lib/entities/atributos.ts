@@ -15,8 +15,10 @@ interface AtributoBase {
 
 export interface AtributoOpciones extends AtributoBase {
   tipo: 'opciones'
-  prefijo_etiqueta?: string  // texto antes del valor en el carrito
+  prefijo_etiqueta?: string      // texto antes del valor en el carrito
   opciones: OpcionAtributo[]
+  permite_personalizado?: boolean // habilita la opción "Otra..." para escribir un valor libre
+  placeholder?: string            // texto de ayuda para el input personalizado (cuando permite_personalizado es true)
 }
 
 // El producto solo indica que lleva un color: el color se elige en cada pedido y no suma recargo

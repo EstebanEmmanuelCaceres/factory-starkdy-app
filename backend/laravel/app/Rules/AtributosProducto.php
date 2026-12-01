@@ -14,8 +14,10 @@ class AtributosProducto implements ValidationRule
 {
     public const TIPOS = ['opciones', 'color', 'texto', 'extra'];
 
+    public const MAX_PLACEHOLDER = 120;
+
     private const CAMPOS = [
-        'opciones' => ['clave', 'etiqueta', 'tipo', 'prefijo_etiqueta', 'opciones'],
+        'opciones' => ['clave', 'etiqueta', 'tipo', 'prefijo_etiqueta', 'opciones', 'permite_personalizado', 'placeholder'],
         // El color no tiene opciones ni recargo: se elige en cada pedido
         'color' => ['clave', 'etiqueta', 'tipo', 'prefijo_etiqueta'],
         'texto' => ['clave', 'etiqueta', 'tipo', 'placeholder'],
@@ -72,8 +74,14 @@ class AtributosProducto implements ValidationRule
                 $fail("El prefijo del atributo {$nombre} debe tener hasta 50 caracteres.");
             }
 
-            if (array_key_exists('placeholder', $atributo) && !$this->esTexto($atributo['placeholder'], 0, 100)) {
-                $fail("El placeholder del atributo {$nombre} debe tener hasta 100 caracteres.");
+            if (array_key_exists('placeholder', $atributo) && $atributo['placeholder'] !== null) {
+                if (!is_string($atributo['placeholder']) || mb_strlen(trim($atributo['placeholder'])) > self::MAX_PLACEHOLDER) {
+                    $fail("El placeholder del atributo {$nombre} debe tener hasta " . self::MAX_PLACEHOLDER . ' caracteres.');
+                }
+            }
+
+            if (array_key_exists('permite_personalizado', $atributo) && !is_bool($atributo['permite_personalizado'])) {
+                $fail("El campo permite_personalizado del atributo {$nombre} debe ser verdadero o falso.");
             }
 
             if ($tipo === 'extra' && !$this->esRecargo($atributo['recargo'] ?? null)) {
@@ -153,5 +161,38 @@ class AtributosProducto implements ValidationRule
     private function esRecargo(mixed $valor): bool
     {
         return (is_int($valor) || is_float($valor)) && $valor >= 0;
+    }
+
+    /**
+     * Normaliza la lista de atributos validada antes de persistirla:
+     * - En tipo 'opciones', solo persiste permite_personalizado cuando es true; si es false/ausente,
+     *   omite permite_personalizado y placeholder.
+     * - Recorta placeholder y lo omite si queda vacío o null.
+     *
+     * @param array<int, array<string, mixed>> $atributos
+     * @return array<int, array<string, mixed>>
+     */
+    public static function normalizar(array $atributos): array
+    {
+        return array_values(array_map(function (array $atributo): array {
+            if (array_key_exists('placeholder', $atributo)) {
+                $placeholder = is_string($atributo['placeholder']) ? trim($atributo['placeholder']) : '';
+                if ($placeholder === '') {
+                    unset($atributo['placeholder']);
+                } else {
+                    $atributo['placeholder'] = $placeholder;
+                }
+            }
+
+            if (($atributo['tipo'] ?? null) === 'opciones') {
+                if (($atributo['permite_personalizado'] ?? false) === true) {
+                    $atributo['permite_personalizado'] = true;
+                } else {
+                    unset($atributo['permite_personalizado'], $atributo['placeholder']);
+                }
+            }
+
+            return $atributo;
+        }, $atributos));
     }
 }

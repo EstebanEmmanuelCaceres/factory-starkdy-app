@@ -14,7 +14,8 @@ use App\Models\Producto;
  *
  * pedido_productos.atributos es un objeto {clave: valor}:
  * - texto:    lo que escribió el usuario (si queda vacío no se guarda la clave)
- * - opciones: el valor de la opción elegida (si no viene, la opción por defecto o la primera)
+ * - opciones: el valor de la opción elegida (si no viene, la opción por defecto o la primera;
+ *             si tiene permite_personalizado=true, acepta también cualquier texto no vacío)
  */
 class PedidoLineasService
 {
@@ -147,6 +148,12 @@ class PedidoLineasService
                 }
             } elseif ($opciones->contains('valor', $valor)) {
                 $atributos[$clave] = $valor;
+            } elseif (($def['permite_personalizado'] ?? false) === true) {
+                if (mb_strlen($valor) > self::MAX_TEXTO) {
+                    $errores[] = "\"{$etiqueta}\" en \"{$producto->nombre}\" supera los " . self::MAX_TEXTO . ' caracteres.';
+                } else {
+                    $atributos[$clave] = $valor;
+                }
             } else {
                 $errores[] = "\"{$valor}\" no es una opción de \"{$etiqueta}\" en \"{$producto->nombre}\".";
             }

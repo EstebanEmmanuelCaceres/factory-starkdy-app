@@ -140,12 +140,12 @@ class TiendanubeSincronizarTest extends TestCase
         $this->assertNotNull(Pedido::where('tiendanube_order_id', '1002')->first());
     }
 
-    public function test_el_scheduler_tiene_la_tarea_cada_cinco_minutos(): void
+    public function test_el_scheduler_tiene_la_tarea_cada_treinta_minutos(): void
     {
         $eventos = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())
-            ->filter(fn ($e) => str_contains($e->command, 'tiendanube:sincronizar'));
+            ->filter(fn ($e) => (bool) preg_match('/(^|\s|[\'"])tiendanube:sincronizar(\s|[\'"]|$)/', (string) $e->command));
 
         $this->assertCount(1, $eventos);
-        $this->assertSame('*/5 * * * *', $eventos->first()->expression);
+        $this->assertSame('*/30 * * * *', $eventos->first()->expression);
     }
 }

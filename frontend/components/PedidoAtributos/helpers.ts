@@ -1,5 +1,5 @@
 import { estaHabilitado, type AtributoOpciones, type AtributoTexto, type ValoresAtributos } from '@/lib/entities/atributos'
-import type { Product } from '@/lib/products'
+import type { Product, ProductVariant } from '@/lib/products'
 
 // Las mismas reglas que aplica el backend en App\Services\PedidoLineasService
 
@@ -23,7 +23,7 @@ export const valoresPorDefecto = (product?: Pick<Product, 'atributos'> | null): 
 }
 
 // Deja los valores como los guarda el backend: texto sin espacios de más (vacío no se guarda)
-// y cada atributo de opciones con un valor válido
+// y cada atributo de opciones con un valor válido (o personalizado si permite_personalizado está activo)
 export const normalizarValores = (product: Pick<Product, 'atributos'> | null | undefined, valores: ValoresAtributos): ValoresAtributos => {
   const normalizados: ValoresAtributos = {}
   for (const atributo of atributosDelPedido(product)) {
@@ -32,11 +32,35 @@ export const normalizarValores = (product: Pick<Product, 'atributos'> | null | u
       if (valor) normalizados[atributo.clave] = valor
       continue
     }
-    const elegido = atributo.opciones.some((o) => o.valor === valor) ? valor : opcionPorDefecto(atributo)
+    const elegido =
+      atributo.opciones.some((o) => o.valor === valor) || (atributo.permite_personalizado && valor !== '')
+        ? valor
+        : opcionPorDefecto(atributo)
     if (elegido) normalizados[atributo.clave] = elegido
   }
   return normalizados
 }
+
+// Atributos de opciones con permite_personalizado que están vacíos (modo personalizado sin completar)
+export const atributosPersonalizadosVacios = (
+  product: Pick<Product, 'atributos'> | null | undefined,
+  valores: ValoresAtributos = {}
+): AtributoOpciones[] =>
+  atributosDelPedido(product).filter((atributo): atributo is AtributoOpciones => {
+    if (atributo.tipo !== 'opciones' || !atributo.permite_personalizado) return false
+    return (valores[atributo.clave] ?? '').trim() === ''
+  })
+
+// Indica si algún atributo de opciones con permite_personalizado tiene un valor fuera de las opciones estándar
+export const tieneValorPersonalizado = (
+  product: Pick<Product, 'atributos'> | null | undefined,
+  valores: ValoresAtributos = {}
+): boolean =>
+  atributosDelPedido(product).some((atributo) => {
+    if (atributo.tipo !== 'opciones' || !atributo.permite_personalizado) return false
+    const valor = (valores[atributo.clave] ?? '').trim()
+    return valor === '' || !atributo.opciones.some((o) => o.valor === valor)
+  })
 
 // Identifica una línea: mismo producto con los mismos atributos (sin importar el orden de las claves)
 export const claveLinea = (productId: number, valores: ValoresAtributos = {}) =>
@@ -52,4 +76,37 @@ export const resumenAtributos = (product: Pick<Product, 'atributos'> | null | un
       etiqueta: definiciones.find((a) => a.clave === clave)?.etiqueta ?? clave,
       valor,
     }))
+}
+
+// Busca la variante que coincide con los atributos de tipo 'opciones' elegidos.
+export const buscarVariante = (
+  product: Pick<Product, 'atributos' | 'variantes'> | null | undefined,
+  valores: ValoresAtributos = {}
+): ProductVariant | null => {
+  const variantes = product?.variantes ?? []
+  if (variantes.length === 0) return null
+
+  const clavesOpciones = (product?.atributos ?? [])
+    .filter((a): a is AtributoOpciones => a.tipo === 'opciones')
+    .map((a) => a.clave)
+
+  if (clavesOpciones.length === 0) {
+    return variantes[0] ?? null
+  }
+
+  return (
+    variantes.find((v) => {
+      const vVals = v.valores ?? {}
+      return clavesOpciones.every((clave) => (vVals[clave] ?? '') === (valores[clave] ?? ''))
+    }) ?? null
+  )
+}
+
+// Precio vigente de una variante (prioriza promocional > 0 sobre precio regular).
+export const precioDeVariante = (variante: ProductVariant | null): number | null => {
+  if (!variante) return null
+  if (variante.precio_promocional != null && variante.precio_promocional > 0) {
+    return variante.precio_promocional
+  }
+  return variante.precio ?? null
 }
