@@ -6,9 +6,7 @@ import { type Pedido, updatePedido, getPedido, type UpdatePedidoInput } from '@/
 import { fetchClientes, type Cliente } from '@/lib/clientes'
 import ClienteCreateForm from '@/components/ClienteCreateForm'
 import { fetchProducts, type Product } from '@/lib/products'
-import { fetchUsers, type User } from '@/lib/auth'
-import { fetchEtapas, topologicalSortEtapas, type Etapa } from '@/lib/entities/etapas'
-import { fetchResponsablesEtapas, assignTask, removeTaskAssignment, etapasDesdeTareas, type ResponsableEtapa } from '@/lib/responsable_etapas'
+import { type User } from '@/lib/auth'
 import type { ValoresAtributos } from '@/lib/entities/atributos'
 import { AtributosLineaFields } from '@/components/PedidoAtributos/AtributosLineaFields'
 import { claveLinea, normalizarValores, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
@@ -38,12 +36,10 @@ export default function EditPedidoModal({
   onPedidoUpdated,
   clientes: propClientes,
   productos: propProductos,
-  users: propUsers
 }: EditPedidoModalProps) {
   const [clientesList, setClientesList] = useState<Cliente[]>(propClientes || [])
   const [productosList, setProductosList] = useState<Product[]>(propProductos || [])
-  const [operariosList, setOperariosList] = useState<User[]>(propUsers || [])
-  
+
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -63,12 +59,6 @@ export default function EditPedidoModal({
   const [lineas, setLineas] = useState<LineaEdicion[]>([])
   const nextUid = useRef(0)
   const nuevoUid = () => `nueva-${nextUid.current++}`
-
-  // Etapas y asignaciones
-  const [localEtapas, setLocalEtapas] = useState<Etapa[]>([])
-  // Tareas que ya tiene el pedido: definen las etapas de los productos que ya estaban en él
-  const [pedidoTareas, setPedidoTareas] = useState<ResponsableEtapa[]>([])
-  const [localAssignments, setLocalAssignments] = useState<Record<string, number | null>>({})
   const [productSearchQuery, setProductSearchQuery] = useState('')
 
   // Buscador de cliente: null = mostrar el cliente seleccionado; string = texto que se está escribiendo
@@ -97,13 +87,6 @@ export default function EditPedidoModal({
         } else {
           setProductosList(propProductos)
         }
-
-        if (!propUsers || propUsers.length === 0) {
-          const fetchedUsers = await fetchUsers().catch(() => [])
-          if (isMounted) setOperariosList(fetchedUsers)
-        } else {
-          setOperariosList(propUsers)
-        }
       } catch (err) {
         console.error('Error al cargar datos del catálogo:', err)
       }
@@ -114,7 +97,7 @@ export default function EditPedidoModal({
     return () => {
       isMounted = false
     }
-  }, [isOpen, propClientes, propProductos, propUsers])
+  }, [isOpen, propClientes, propProductos])
 
   // Cargar datos del pedido seleccionado cuando se abre el modal
   useEffect(() => {
@@ -127,70 +110,43 @@ export default function EditPedidoModal({
     setLoading(true)
 
     const initFormData = async () => {
-      // Se trae el pedido actualizado del servidor; si falla, se usa el que vino por props
-      let current = pedido
-      if (pedido?.id) {
-        try {
-          const fresh = await getPedido(pedido.id)
-          if (fresh) current = fresh
-        } catch (err) {
-          console.error('Error al obtener datos frescos del pedido:', err)
-        }
-      }
-
-      const productIds = Array.from(new Set(current.productos?.map((p) => p.id) || []))
-      // Cada entrada de current.productos es una línea (con su pivot)
-      setLineas((current.productos || []).map((p, i) => ({
-        uid: `linea-${p.pivot?.id ?? `${p.id}-${i}`}`,
-        productId: p.id,
-        cantidad: p.pivot?.cantidad || 1,
-        // Las opciones que la línea no tenga guardadas arrancan con su valor por defecto
-        atributos: { ...valoresPorDefecto(p), ...(p.pivot?.atributos ?? {}) },
-      })))
-
-      const defaultDeliveryDate = (() => {
-        const d = new Date()
-        d.setDate(d.getDate() + 15)
-        return d.toISOString().split('T')[0]
-      })()
-
-      setFormData({
-        cliente_id: current.cliente_id ? current.cliente_id.toString() : '',
-        codigo: current.codigo || '',
-        prioridad: current.prioridad || 'normal',
-        fecha_entrega: current.fecha_entrega || defaultDeliveryDate,
-        estado: current.estado || 'pendiente',
-        precio: current.precio !== null && current.precio !== undefined ? current.precio.toString() : '',
-        comentario: current.comentario || current.descripcion || '',
-        tipo_pago: current.tipo_pago || 'parcial',
-      })
-
-      // Precargar etapas y asignaciones
       try {
-        const assignments = await fetchResponsablesEtapas({ pedido_id: pedido.id }).catch(() => [])
-        setPedidoTareas(assignments)
-
-        if (productIds.length > 0) {
-          // Las etapas solo se usan para mostrar/asignar responsables; si alguna falla, avisar
-          const stagesResults = await Promise.all(productIds.map(id => etapasDeProducto(id, assignments).catch(() => null)))
-          if (stagesResults.some((r) => r === null)) {
-            setError('No se pudieron cargar las etapas de algunos productos. Cerrá y volvé a abrir el pedido para ver sus responsables.')
+        // Se trae el pedido actualizado del servidor; si falla, se usa el que vino por props
+        let current = pedido
+        if (pedido?.id) {
+          try {
+            const fresh = await getPedido(pedido.id)
+            if (fresh) current = fresh
+          } catch (err) {
+            console.error('Error al obtener datos frescos del pedido:', err)
           }
-          setLocalEtapas(stagesResults.flatMap((r) => r ?? []))
-        } else {
-          setLocalEtapas([])
         }
 
-        const mapped: Record<string, number | null> = {}
-        assignments.forEach((a) => {
-          const epId = (a as any).etapa_producto_id || a.etapa_id
-          if (epId) {
-            mapped[epId.toString()] = a.user_id
-          }
+        // Cada entrada de current.productos es una línea (con su pivot)
+        setLineas((current.productos || []).map((p, i) => ({
+          uid: `linea-${p.pivot?.id ?? `${p.id}-${i}`}`,
+          productId: p.id,
+          cantidad: p.pivot?.cantidad || 1,
+          // Las opciones que la línea no tenga guardadas arrancan con su valor por defecto
+          atributos: { ...valoresPorDefecto(p), ...(p.pivot?.atributos ?? {}) },
+        })))
+
+        const defaultDeliveryDate = (() => {
+          const d = new Date()
+          d.setDate(d.getDate() + 15)
+          return d.toISOString().split('T')[0]
+        })()
+
+        setFormData({
+          cliente_id: current.cliente_id ? current.cliente_id.toString() : '',
+          codigo: current.codigo || '',
+          prioridad: current.prioridad || 'normal',
+          fecha_entrega: current.fecha_entrega || defaultDeliveryDate,
+          estado: current.estado || 'pendiente',
+          precio: current.precio !== null && current.precio !== undefined ? current.precio.toString() : '',
+          comentario: current.comentario || current.descripcion || '',
+          tipo_pago: current.tipo_pago || 'parcial',
         })
-        setLocalAssignments(mapped)
-      } catch (err) {
-        console.error('Error al precargar etapas y asignaciones:', err)
       } finally {
         setLoading(false)
       }
@@ -199,19 +155,8 @@ export default function EditPedidoModal({
     initFormData()
   }, [isOpen, pedido])
 
-  // Etapas de un producto para este pedido: si el producto ya estaba en el pedido, las de sus tareas
-  // (no cambian aunque se editen las etapas del producto); si es nuevo, las que tiene configuradas hoy.
-  const etapasDeProducto = async (productId: number, tareas: ResponsableEtapa[]): Promise<Etapa[]> => {
-    const tareasDelProducto = tareas.filter((t) => t.etapa?.producto_id === productId)
-    if (tareasDelProducto.length > 0) return etapasDesdeTareas(tareasDelProducto)
-    return fetchEtapas({ producto_id: productId })
-  }
-
   const getProduct = (productId: number) =>
     productosList.find((p) => p.id === productId) ?? pedido?.productos?.find((p) => p.id === productId)
-
-  // Productos distintos del pedido (para las etapas y responsables)
-  const productIdsDelPedido = useMemo(() => Array.from(new Set(lineas.map((l) => l.productId))), [lineas])
 
   // Líneas repetidas: mismo producto con los mismos atributos (no se pueden guardar así)
   const lineasRepetidas = useMemo(() => {
@@ -228,64 +173,19 @@ export default function EditPedidoModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineas, productosList])
 
-  const handleAgregarLinea = async (productId: number) => {
-    const yaEstaba = lineas.some((l) => l.productId === productId)
+  const handleAgregarLinea = (productId: number) => {
     setLineas((prev) => [
       ...prev,
       { uid: nuevoUid(), productId, cantidad: 1, atributos: valoresPorDefecto(getProduct(productId)) },
     ])
-
-    // Las etapas son por producto: se cargan solo la primera vez que entra al pedido
-    if (yaEstaba) return
-    try {
-      const productStages = await etapasDeProducto(productId, pedidoTareas)
-      setLocalEtapas((prevEtapas) => [...prevEtapas.filter((s) => s.producto_id !== productId), ...productStages])
-    } catch (err) {
-      console.error('Error al obtener etapas del producto:', err)
-    }
   }
 
   const handleQuitarLinea = (uid: string) => {
-    const linea = lineas.find((l) => l.uid === uid)
-    const restantes = lineas.filter((l) => l.uid !== uid)
-    setLineas(restantes)
-    if (linea && !restantes.some((l) => l.productId === linea.productId)) {
-      setLocalEtapas((prevEtapas) => prevEtapas.filter((s) => s.producto_id !== linea.productId))
-    }
+    setLineas((prev) => prev.filter((l) => l.uid !== uid))
   }
 
   const handleCambiarLinea = (uid: string, cambios: Partial<Pick<LineaEdicion, 'cantidad' | 'atributos'>>) => {
     setLineas((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...cambios } : l)))
-  }
-
-  const handleAssignTask = async (stageId: number | string, userIdVal: string) => {
-    if (!pedido) return
-    const userId = userIdVal ? parseInt(userIdVal) : null
-    const stageKey = stageId.toString()
-
-    setLocalAssignments((prev) => ({
-      ...prev,
-      [stageKey]: userId
-    }))
-
-    try {
-      if (userId) {
-        await assignTask({
-          pedido_id: pedido.id,
-          etapa_id: typeof stageId === 'number' ? stageId : parseInt(stageId.toString(), 10),
-          user_id: userId,
-          estado: 'pendiente'
-        })
-      } else {
-        const existingAssignments = await fetchResponsablesEtapas({ pedido_id: pedido.id }).catch(() => [])
-        const currentTask = existingAssignments.find(a => (a as any).etapa_producto_id === stageId || a.etapa_id === stageId)
-        if (currentTask) {
-          await removeTaskAssignment(currentTask.id).catch(() => {})
-        }
-      }
-    } catch (err) {
-      console.error('Error al guardar la asignación de tarea:', err)
-    }
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -329,10 +229,6 @@ export default function EditPedidoModal({
           cantidad: l.cantidad || 1,
           atributos: normalizarValores(getProduct(l.productId), l.atributos),
         })),
-        asignaciones: Object.entries(localAssignments).map(([key, userId]) => ({
-          etapa_id: parseInt(key),
-          user_id: userId
-        }))
       }
 
       const updated = await updatePedido(pedido.id, payload)
@@ -394,7 +290,7 @@ export default function EditPedidoModal({
             <span>✏️</span> Editar Pedido #{pedido.id}
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Modifique los datos generales, productos y asignación de operarios del pedido.
+            Modifique los datos generales y productos del pedido.
           </p>
         </div>
       </div>
@@ -686,68 +582,6 @@ export default function EditPedidoModal({
               </ul>
             )}
           </div>
-
-          {/* Etapas de Fabricación y Operarios Responsables */}
-          {productIdsDelPedido.length > 0 && (
-            <div className="border-t border-slate-800 pt-3 space-y-2">
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Asignación de Operarios por Etapa
-              </label>
-              <div className="space-y-3 max-h-48 overflow-y-auto bg-slate-950/60 p-3 rounded-lg border border-slate-800">
-                {productIdsDelPedido.map((prodId) => {
-                  const product = getProduct(prodId)
-                  const productStages = topologicalSortEtapas(
-                    localEtapas.filter(s => s.producto_id === prodId)
-                  )
-
-                  return (
-                    <div key={prodId} className="space-y-2 bg-slate-900/60 p-2.5 rounded-lg border border-slate-800/40">
-                      <div className="flex items-center justify-between border-b border-slate-850 pb-1">
-                        <span className="text-xs font-bold uppercase tracking-wider text-blue-400">
-                          {product?.nombre}
-                        </span>
-                        <span className="text-[10px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full">
-                          {loading ? 'Cargando...' : `${productStages.length} etapas`}
-                        </span>
-                      </div>
-
-                      {loading ? (
-                        <div className="flex items-center gap-2 py-1.5 text-xs text-slate-400">
-                          <span className="inline-block w-3 h-3 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-                          <span>Cargando etapas...</span>
-                        </div>
-                      ) : productStages.length === 0 ? (
-                        <span className="text-xs text-slate-500 italic block py-1">Sin etapas configuradas.</span>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {productStages.map((stage) => {
-                            const stageKey = (stage.id || (stage as any).temp_id).toString()
-                            return (
-                              <div key={stageKey} className="flex items-center justify-between text-xs bg-slate-950 border border-slate-850 p-2 rounded-lg">
-                                <span className="font-semibold text-slate-200">{stage.orden}. {stage.nombre}</span>
-                                <select
-                                  value={localAssignments[stageKey] || ''}
-                                  onChange={(e) => handleAssignTask(stage.id || (stage as any).temp_id, e.target.value)}
-                                  className="bg-slate-900 border border-slate-800 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-blue-500 transition"
-                                >
-                                  <option value="">Sin Asignar</option>
-                                  {operariosList.map((op) => (
-                                    <option key={op.id} value={op.id}>
-                                      👤 {op.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
 
           {/* Botones del Formulario */}
           <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-800">

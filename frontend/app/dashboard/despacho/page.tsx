@@ -5,6 +5,7 @@ import RoleGuard from '@/components/RoleGuard'
 import PedidoDetailModal from '@/components/PedidoDetailModal'
 import ClientDetailModal from '@/components/ClientDetailModal'
 import PedidoThumbnail from '@/components/PedidoThumbnail'
+import BotonRemito from '@/components/Remito/BotonRemito'
 import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLineaResumen'
 import { useModalContext } from '@/components/Modal/context/ModalContext'
 import { getStoredUser } from '@/lib/auth'
@@ -15,6 +16,7 @@ import {
   type Pedido,
 } from '@/lib/pedidos'
 import { downloadDespachoClientesCsv } from '@/lib/despachoCsv'
+import { descargarRemitosLote } from '@/lib/entities/remitos'
 
 const DESPACHO_CLIENT_MODAL_ID = 'despacho-cliente-envio'
 
@@ -46,6 +48,7 @@ export default function DespachoPage() {
   // Selección masiva por checkbox
   const [seleccionados, setSeleccionados] = useState<number[]>([])
   const [actualizandoEstado, setActualizandoEstado] = useState(false)
+  const [descargandoRemitos, setDescargandoRemitos] = useState(false)
 
   // Rol del usuario actual
   const [userRole, setUserRole] = useState<string>('')
@@ -193,6 +196,43 @@ export default function DespachoPage() {
     showNotification(
       `CSV generado correctamente con ${lista.length} ${lista.length === 1 ? 'pedido' : 'pedidos'}`
     )
+  }
+
+  const handleRemitoGenerado = (pedidoId: number) => {
+    setPedidos((prev) =>
+      prev.map((p) => (p.id === pedidoId ? { ...p, remito_exists: true } : p))
+    )
+    setSelectedPedidoForView((prev) =>
+      prev && prev.id === pedidoId ? { ...prev, remito_exists: true } : prev
+    )
+  }
+
+  const handleDescargarRemitosSeleccionados = async () => {
+    if (pedidosSeleccionados.length === 0 || descargandoRemitos) return
+    setDescargandoRemitos(true)
+    setError('')
+    try {
+      const ids = pedidosSeleccionados.map((p) => p.id)
+      const codigoUnico = pedidosSeleccionados.length === 1 ? pedidosSeleccionados[0].codigo : undefined
+      await descargarRemitosLote(ids, codigoUnico)
+
+      const idSet = new Set(ids)
+      setPedidos((prev) =>
+        prev.map((p) => (idSet.has(p.id) ? { ...p, remito_exists: true } : p))
+      )
+      setSelectedPedidoForView((prev) =>
+        prev && idSet.has(prev.id) ? { ...prev, remito_exists: true } : prev
+      )
+      showNotification(
+        ids.length === 1
+          ? 'Remito generado y descargado correctamente'
+          : `${ids.length} remitos generados y descargados en un PDF`
+      )
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al generar y descargar los remitos')
+    } finally {
+      setDescargandoRemitos(false)
+    }
   }
 
   const handleMarcarEnviados = async () => {
@@ -437,11 +477,26 @@ export default function DespachoPage() {
                 {seleccionados.length} seleccionado{seleccionados.length === 1 ? '' : 's'}
               </span>
               <span className="text-xs text-slate-300">
-                Listos para exportar datos de cliente a CSV o registrar envío.
+                Listos para exportar datos de cliente a CSV, descargar remitos o registrar envío.
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDescargarRemitosSeleccionados}
+                disabled={descargandoRemitos}
+                className="h-9 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 text-xs font-bold text-white shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Generar los remitos faltantes y descargar todos los seleccionados en un solo PDF"
+              >
+                <span>{descargandoRemitos ? '⏳' : '📄'}</span>
+                <span>
+                  {descargandoRemitos
+                    ? 'Generando remitos...'
+                    : `Descargar remitos (${seleccionados.length})`}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => handleExportCsv(pedidosSeleccionados)}
@@ -686,7 +741,7 @@ export default function DespachoPage() {
                           {pedido.user?.name || 'Sin asignar'}
                         </td>
 
-                        {/* Botones de acción: editar datos de envío y ver detalle */}
+                        {/* Botones de acción: editar datos de envío, remito y ver detalle */}
                         <td
                           className="pl-2 pr-4 py-3.5 text-right"
                           onClick={(e) => e.stopPropagation()}
@@ -703,6 +758,12 @@ export default function DespachoPage() {
                                 <span>Datos envío</span>
                               </button>
                             )}
+                            <BotonRemito
+                              pedido={pedido}
+                              onGenerado={handleRemitoGenerado}
+                              onError={setError}
+                              variante="icono"
+                            />
                             <button
                               type="button"
                               onClick={() => setSelectedPedidoForView(pedido)}

@@ -43,6 +43,7 @@ import ImagePedido from '@/components/ImagePedido/ImagePedido'
 import { CreatePedidoModal } from '@/components/CreatePedidoModal'
 import { ReposicionModal, REPOSICION_MODAL_ID } from '@/components/Reposicion/ReposicionModal'
 import BotonReponer from '@/components/Reposicion/BotonReponer'
+import BotonRemito from '@/components/Remito/BotonRemito'
 import ReposicionBadge from '@/components/Reposicion/ReposicionBadge'
 import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLineaResumen'
 import { useModalContext } from '@/components/Modal/context/ModalContext'
@@ -425,6 +426,12 @@ export default function PedidosPage() {
 
   const handleOpenCreateModal = () => {
     openModal('create-pedido')
+  }
+
+  // Tras generar un remito el pedido pasa a tener "Descargar" en vez de "Generar", sin recargar la lista
+  const handleRemitoGenerado = (pedidoId: number) => {
+    setPedidos((prev) => prev.map((p) => (p.id === pedidoId ? { ...p, remito_exists: true } : p)))
+    showNotification('Remito generado correctamente')
   }
 
   const handleReponer = (pedido: Pedido) => {
@@ -915,7 +922,7 @@ export default function PedidosPage() {
   const getPriorityBadgeClass = (priority: string) => {
     switch (priority) {
       case 'alta':
-        return 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+        return 'bg-red-500/20 text-red-300 border border-red-500/40'
       case 'normal':
         return 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
       default:
@@ -1015,6 +1022,11 @@ export default function PedidosPage() {
       return true
     })
     .sort((a, b) => {
+      // Los pedidos con prioridad alta siempre van arriba del todo
+      const isAltaA = a.prioridad === 'alta' ? 1 : 0
+      const isAltaB = b.prioridad === 'alta' ? 1 : 0
+      if (isAltaA !== isAltaB) return isAltaB - isAltaA
+
       if (!sortField) return 0
 
       let valA: any = ''
@@ -1054,12 +1066,66 @@ export default function PedidosPage() {
       return 0
     })
 
-  const ITEMS_PER_PAGE = 25
+  const ITEMS_PER_PAGE = 30
   const totalPages = Math.ceil(filteredAndSortedPedidos.length / ITEMS_PER_PAGE)
   const displayedPedidos = filteredAndSortedPedidos.slice(
     (currentPage - 1) * ITEMS_PER_PAGE,
     currentPage * ITEMS_PER_PAGE
   )
+
+  const renderPagination = (position: 'top' | 'bottom') =>
+    totalPages > 1 ? (
+      <div
+        className={`flex flex-col sm:flex-row items-center justify-between gap-3 ${
+          position === 'top' ? 'border-b border-slate-800' : 'border-t border-slate-800 mt-auto'
+        } bg-slate-950/20 p-4 sm:px-6 sm:py-4`}
+      >
+        <div className="text-xs text-slate-400 text-center sm:text-left">
+          Mostrando <span className="font-semibold text-white">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> a{' '}
+          <span className="font-semibold text-white">
+            {Math.min(currentPage * ITEMS_PER_PAGE, filteredAndSortedPedidos.length)}
+          </span>{' '}
+          de <span className="font-semibold text-white">{filteredAndSortedPedidos.length}</span> pedidos
+        </div>
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            disabled={currentPage === 1}
+            onClick={() => setCurrentPage(1)}
+            className="px-2 py-1 sm:px-2.5 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
+          >
+            ⏮️
+          </button>
+          <button
+            type="button"
+            disabled={currentPage === 1}
+            onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+            className="px-2.5 py-1 sm:px-3 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
+          >
+            Anterior
+          </button>
+          <span className="px-2.5 py-1 sm:px-3 sm:py-1 bg-slate-900 border border-slate-850 rounded text-xs text-slate-300 font-semibold self-center">
+            Pág. {currentPage} de {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={currentPage === totalPages}
+            onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+            className="px-2.5 py-1 sm:px-3 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
+          >
+            Siguiente
+          </button>
+          <button
+            type="button"
+            disabled={currentPage === totalPages}
+            onClick={() => setCurrentPage(totalPages)}
+            className="px-2 py-1 sm:px-2.5 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
+          >
+            ⏭️
+          </button>
+        </div>
+      </div>
+    ) : null
 
   const isOperario = currentUser?.role === 'operario' || currentUser?.role === 'operator'
 
@@ -1241,6 +1307,9 @@ export default function PedidosPage() {
             </div>
           ) : (
             <div>
+              {/* Controles de Paginación (arriba) */}
+              {renderPagination('top')}
+
               {/* VISTA EN TARJETAS PARA MOBILE (< md) */}
               <div className="md:hidden space-y-4 p-3">
                 {displayedPedidos.map((pedido) => {
@@ -1252,11 +1321,23 @@ export default function PedidosPage() {
                     pedido.productos?.[0]?.imagen_principal?.url ||
                     pedido.productos?.[0]?.imagenes?.[0]?.url
 
+                  const isAlta = pedido.prioridad === 'alta'
+
                   return (
                     <div
                       key={pedido.id}
                       onClick={(e) => handleRowClick(e, pedido)}
-                      className={`bg-slate-900 border rounded-2xl p-4 space-y-3.5 shadow-xl text-left cursor-pointer hover:border-slate-700 transition ${seleccionados.includes(pedido.id) ? 'border-blue-500/60' : 'border-slate-800'}`}
+                      className={`border rounded-2xl p-4 space-y-3.5 shadow-xl text-left cursor-pointer transition ${
+                        isAlta
+                          ? 'bg-[#290505] hover:border-rose-700/70'
+                          : 'bg-slate-900 hover:border-slate-700'
+                      } ${
+                        seleccionados.includes(pedido.id)
+                          ? 'border-blue-500/60'
+                          : isAlta
+                            ? 'border-rose-900/70'
+                            : 'border-slate-800'
+                      }`}
                     >
                       {isAdmin && (
                         <label className="flex w-fit items-center gap-2 text-xs font-semibold text-slate-300" data-prevent-row-click>
@@ -1295,9 +1376,15 @@ export default function PedidosPage() {
                           </span>
                         </div>
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-[10px] font-extrabold capitalize ${getPriorityBadgeClass(pedido.prioridad)}`}>
-                            {pedido.prioridad}
-                          </span>
+                          {isAlta ? (
+                            <span className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-red-500/20 text-red-300 border border-red-500/40">
+                              Prioridad: Alta
+                            </span>
+                          ) : (
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-[10px] font-extrabold capitalize ${getPriorityBadgeClass(pedido.prioridad)}`}>
+                              {pedido.prioridad}
+                            </span>
+                          )}
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${getStatusBadgeClass(pedido.estado)}`}>
                             {getStatusLabel(pedido.estado)}
                           </span>
@@ -1421,6 +1508,7 @@ export default function PedidosPage() {
                           👁️ <span className="text-xs">Ver</span>
                         </button>
                         <BotonReponer pedido={pedido} onClick={handleReponer} />
+                        <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} />
                         {!isOperario && (
                           <button
                             onClick={() => handleDelete(pedido.id)}
@@ -1485,12 +1573,19 @@ export default function PedidosPage() {
                     {displayedPedidos.map((pedido) => {
                       const coverUrl = getPedidoCoverUrl(pedido)
                       const fecha = formatFechaCorta(pedido.created_at)
+                      const isAlta = pedido.prioridad === 'alta'
 
                       return (
                         <tr
                           key={pedido.id}
                           onClick={(e) => handleRowClick(e, pedido)}
-                          className={`hover:bg-slate-800/40 text-slate-300 transition duration-100 cursor-pointer ${seleccionados.includes(pedido.id) ? 'bg-blue-500/5' : ''}`}
+                          className={`text-slate-300 transition duration-100 cursor-pointer ${
+                            isAlta
+                              ? 'bg-[#290505] hover:bg-[#380909]'
+                              : seleccionados.includes(pedido.id)
+                                ? 'bg-blue-500/5 hover:bg-slate-800/40'
+                                : 'hover:bg-slate-800/40'
+                          }`}
                         >
                           {isAdmin && (
                             <td className="w-10 pl-4">
@@ -1558,9 +1653,14 @@ export default function PedidosPage() {
                             )}
                           </td>
 
-                          {/* Estado (+ botón para pasar a producción si está pendiente) */}
+                          {/* Estado (+ prioridad alta y botón para pasar a producción si está pendiente) */}
                           <td className={CELL_MID}>
                             <div className="flex flex-col items-start gap-1.5">
+                              {isAlta && (
+                                <span className="inline-flex items-center whitespace-nowrap px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide bg-red-500/20 text-red-300 border border-red-500/40">
+                                  Prioridad: Alta
+                                </span>
+                              )}
                               <span className={`inline-flex items-center whitespace-nowrap px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${getStatusBadgeClass(pedido.estado)}`}>
                                 {getStatusLabel(pedido.estado)}
                               </span>
@@ -1630,6 +1730,7 @@ export default function PedidosPage() {
                                 👁️
                               </button>
                               <BotonReponer pedido={pedido} onClick={handleReponer} variante="icono" />
+                              <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} variante="icono" />
                               {!isOperario && (
                                 <button
                                   onClick={() => handleDelete(pedido.id)}
@@ -1649,51 +1750,8 @@ export default function PedidosPage() {
                 </table>
               </div>
 
-              {/* Controles de Paginación */}
-              {totalPages > 1 && (
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/20 p-4 sm:px-6 sm:py-4 mt-auto">
-                  <div className="text-xs text-slate-400 text-center sm:text-left">
-                    Mostrando <span className="font-semibold text-white">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> a <span className="font-semibold text-white">{Math.min(currentPage * ITEMS_PER_PAGE, filteredAndSortedPedidos.length)}</span> de <span className="font-semibold text-white">{filteredAndSortedPedidos.length}</span> pedidos
-                  </div>
-                  <div className="flex items-center gap-1.5 sm:gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage === 1}
-                      onClick={() => setCurrentPage(1)}
-                      className="px-2 py-1 sm:px-2.5 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
-                    >
-                      ⏮️
-                    </button>
-                    <button
-                      type="button"
-                      disabled={currentPage === 1}
-                      onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                      className="px-2.5 py-1 sm:px-3 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
-                    >
-                      Anterior
-                    </button>
-                    <span className="px-2.5 py-1 sm:px-3 sm:py-1 bg-slate-900 border border-slate-850 rounded text-xs text-slate-300 font-semibold self-center">
-                      Pág. {currentPage} de {totalPages}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={currentPage === totalPages}
-                      onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-                      className="px-2.5 py-1 sm:px-3 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
-                    >
-                      Siguiente
-                    </button>
-                    <button
-                      type="button"
-                      disabled={currentPage === totalPages}
-                      onClick={() => setCurrentPage(totalPages)}
-                      className="px-2 py-1 sm:px-2.5 sm:py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded text-xs text-slate-200 transition font-medium"
-                    >
-                      ⏭️
-                    </button>
-                  </div>
-                </div>
-              )}
+              {/* Controles de Paginación (abajo) */}
+              {renderPagination('bottom')}
             </div>
           )}
         </div>

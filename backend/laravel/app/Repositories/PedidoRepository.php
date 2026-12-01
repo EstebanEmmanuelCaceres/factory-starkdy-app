@@ -50,6 +50,41 @@ class PedidoRepository
     }
 
     /**
+     * Pedido con lo justo para armar su remito: código, cliente y líneas con el producto y sus atributos.
+     */
+    public function buscarParaRemito(int $id): ?Pedido
+    {
+        return Pedido::query()
+            ->select('id', 'cliente_id', 'codigo')
+            ->with([
+                'cliente:id,nombre_cliente,nombre_empresa',
+                'lineas:id,pedido_id,producto_id,cantidad,atributos',
+                'lineas.producto' => fn($q) => $q->withTrashed()->select('id', 'nombre', 'atributos'),
+            ])
+            ->find($id);
+    }
+
+    /**
+     * Varios pedidos con los datos necesarios para generar sus remitos (sin N+1).
+     *
+     * @param array<int, int> $ids
+     * @return Collection<int, Pedido>
+     */
+    public function buscarVariosParaRemito(array $ids): Collection
+    {
+        return Pedido::query()
+            ->select('id', 'cliente_id', 'codigo')
+            ->with([
+                'cliente:id,nombre_cliente,nombre_empresa',
+                'lineas:id,pedido_id,producto_id,cantidad,atributos',
+                'lineas.producto' => fn($q) => $q->withTrashed()->select('id', 'nombre', 'atributos'),
+            ])
+            ->whereIn('id', $ids)
+            ->get()
+            ->keyBy('id');
+    }
+
+    /**
      * Venta original bloqueada hasta el fin de la transacción: dos reposiciones creadas a la vez
      * no pueden calcular el mismo correlativo. Debe llamarse dentro de DB::transaction().
      */

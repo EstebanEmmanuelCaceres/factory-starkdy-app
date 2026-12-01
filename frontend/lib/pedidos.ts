@@ -78,6 +78,8 @@ export interface Pedido {
   pedido_origen_id?: number | null
   motivo_reposicion?: string | null
   pedido_origen?: { id: number; codigo: string } | null
+  // true si ya se generó el remito en PDF (listado y detalle); el botón dice "Generar" o "Descargar" según esto
+  remito_exists?: boolean
   created_at: string
   updated_at: string
   cliente?: Cliente

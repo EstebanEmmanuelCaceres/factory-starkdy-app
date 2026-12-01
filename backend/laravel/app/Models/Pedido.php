@@ -166,6 +166,14 @@ class Pedido extends Model
     }
 
     /**
+     * Remito en PDF ya generado (uno por pedido). Para saber si existe usar withExists('remito').
+     */
+    public function remito(): HasOne
+    {
+        return $this->hasOne(Remito::class, 'pedido_id');
+    }
+
+    /**
      * Venta: las reposiciones que se hicieron de este pedido.
      */
     public function reposiciones(): HasMany

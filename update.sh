@@ -36,6 +36,10 @@ sleep 5
 echo -e "\n${YELLOW}🧹 4. Limpiando cachés de Laravel...${NC}"
 docker compose exec -T backend php artisan optimize:clear || true
 
+echo -e "\n${YELLOW}📦 4b. Instalando dependencias PHP nuevas (composer)...${NC}"
+# El entrypoint solo corre composer install si falta vendor/; sin este paso una dependencia nueva (ej. setasign/fpdf) no llega
+docker compose exec -T -e COMPOSER_ALLOW_SUPERUSER=1 backend composer install --no-interaction --optimize-autoloader || true
+
 echo -e "\n${YELLOW}🗄️  5. Verificando migraciones de base de datos...${NC}"
 docker compose exec -T backend php artisan migrate --force || true
 

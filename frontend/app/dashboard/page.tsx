@@ -1743,11 +1743,11 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {/* Panel de Unidades Vendidas por Producto e Intervalo Acotado */}
-        {!isDisenadora && <UnidadesVendidasPanel />}
-
         {/* Gráfico de Líneas de Rendimiento Diario por Vendedor (Solo Admin) */}
         {isAdmin && <VendedoresLineChart />}
+
+        {/* Panel de Unidades Vendidas por Producto e Intervalo Acotado */}
+        {!isDisenadora && <UnidadesVendidasPanel />}
 
         {/* Modal de Detalle Completo del Pedido */}
         <PedidoDetailModal
