@@ -14,6 +14,16 @@ class Producto extends Model
 {
     use HasFactory, SoftDeletes;
 
+    public const ETAPAS_POR_DEFECTO = ['diseño', 'produccion', 'finalizado'];
+
+    private const ETAPAS_POR_DEFECTO_NORMALIZADAS = [
+        'diseño',
+        'diseno',
+        'produccion',
+        'producción',
+        'finalizado',
+    ];
+
     protected $table = 'productos';
 
     protected $fillable = [
@@ -111,7 +121,7 @@ class Producto extends Model
             return;
         }
 
-        $nombresEtapas = ['diseño', 'produccion', 'finalizado'];
+        $nombresEtapas = self::ETAPAS_POR_DEFECTO;
         $etapasCatalog = [];
 
         foreach ($nombresEtapas as $nombre) {
@@ -148,6 +158,31 @@ class Producto extends Model
 
         // finalizado depende de produccion
         $epFinalizado->dependencias()->attach($epProduccion->id);
+    }
+
+    /**
+     * Indica si el producto tiene al menos una etapa activa distinta a las etapas por defecto
+     * (comparación insensible a mayúsculas/espacios y variantes con/sin tilde).
+     */
+    public function tieneEtapasPersonalizadas(): bool
+    {
+        $etapasProductos = $this->relationLoaded('etapasProductos')
+            ? $this->etapasProductos
+            : $this->etapasProductos()->with('etapa:id,nombre')->get();
+
+        foreach ($etapasProductos as $etapaProducto) {
+            $nombre = $etapaProducto->etapa?->nombre;
+            if ($nombre === null) {
+                continue;
+            }
+
+            $normalizado = mb_strtolower(trim($nombre), 'UTF-8');
+            if ($normalizado !== '' && !in_array($normalizado, self::ETAPAS_POR_DEFECTO_NORMALIZADAS, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -17,36 +17,18 @@ class ProductoDefaultEtapasTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_new_product_automatically_gets_three_default_etapas_and_dependencies(): void
+    public function test_new_product_starts_without_automatic_etapas(): void
     {
         $producto = Producto::create([
             'nombre' => 'Producto Nuevo Demo',
             'precio' => 5000.0,
         ]);
 
-        // Verificar que las 3 etapas globales se crearon/existan en el catálogo
-        $this->assertDatabaseHas('etapas', ['nombre' => 'diseño']);
-        $this->assertDatabaseHas('etapas', ['nombre' => 'produccion']);
-        $this->assertDatabaseHas('etapas', ['nombre' => 'finalizado']);
-
-        // Verificar que el producto tiene 3 etapas asociadas
-        $etapasProductos = EtapaProducto::where('producto_id', $producto->id)->orderBy('orden', 'asc')->get();
-        $this->assertCount(3, $etapasProductos);
-
-        $epDiseno = $etapasProductos->where('orden', 1)->first();
-        $epProduccion = $etapasProductos->where('orden', 2)->first();
-        $epFinalizado = $etapasProductos->where('orden', 3)->first();
-
-        $this->assertEquals('diseño', $epDiseno->etapa->nombre);
-        $this->assertEquals('produccion', $epProduccion->etapa->nombre);
-        $this->assertEquals('finalizado', $epFinalizado->etapa->nombre);
-
-        // Verificar dependencias
-        $depsProduccion = $epProduccion->dependencias->pluck('id')->toArray();
-        $this->assertContains($epDiseno->id, $depsProduccion);
-
-        $depsFinalizado = $epFinalizado->dependencias->pluck('id')->toArray();
-        $this->assertContains($epProduccion->id, $depsFinalizado);
+        // Verificar que no se asignan etapas ni dependencias automáticamente al producto
+        $this->assertDatabaseCount('etapas_productos', 0);
+        $this->assertDatabaseCount('etapa_producto_dependencias', 0);
+        $this->assertCount(0, EtapaProducto::where('producto_id', $producto->id)->get());
+        $this->assertFalse($producto->tieneEtapasPersonalizadas());
     }
 
     public function test_pedido_tasks_follow_the_locked_unlocked_sequence(): void
@@ -67,6 +49,7 @@ class ProductoDefaultEtapasTest extends TestCase
             'nombre' => 'Silla Gamer',
             'precio' => 25000.0,
         ]);
+        $producto->asignarEtapasPorDefecto();
 
         $pedido = Pedido::create([
             'codigo' => 'PED-TEST-100',

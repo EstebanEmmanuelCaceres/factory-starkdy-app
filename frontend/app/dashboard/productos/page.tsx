@@ -31,6 +31,7 @@ import {
   type Categoria
 } from '@/lib/entities/categorias'
 import ButtonCategoryAdd from '@/components/ButtonCategoryAdd/ButtonCategoryAdd'
+import CopyProductStagesControl from '@/components/CopyProductStagesControl'
 import { useModal } from '@/components/Modal/context/ModalContext'
 import { ProductoAtributosModal } from '@/components/ProductoAtributos/ProductoAtributosModal'
 import { PRODUCTO_ATRIBUTOS_MODAL_ID } from '@/components/ProductoAtributos/modalIds'
@@ -43,7 +44,7 @@ export default function ProductosPage() {
 
   // Paginación
   const [currentPage, setCurrentPage] = useState(1)
-  const pageSize = 10
+  const pageSize = 60
 
   // Filtros
   const [searchName, setSearchName] = useState('')
@@ -87,6 +88,7 @@ export default function ProductosPage() {
   const [stagesError, setStagesError] = useState('')
   const [editingStage, setEditingStage] = useState<Etapa | null>(null)
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
+  const [copiedFromProductName, setCopiedFromProductName] = useState<string | null>(null)
 
   // Formulario de Etapa
   const [stageFormData, setStageFormData] = useState({
@@ -165,8 +167,24 @@ export default function ProductosPage() {
     })
     setIsCatalogDropdownOpen(false)
     setHasUnsavedChanges(false)
+    setCopiedFromProductName(null)
     setIsStagesModalOpen(true)
     loadStages(product.id)
+  }
+
+  const handleCopyStagesFromProduct = (sourceProduct: Product, clonedStages: Etapa[]) => {
+    setStages(clonedStages)
+    setEditingStage(null)
+    setStageFormData({
+      nombre: '',
+      orden: (clonedStages.length > 0 ? Math.max(...clonedStages.map((s) => s.orden)) + 1 : 1).toString(),
+      depende_de_ids: [],
+      categoria_ids: []
+    })
+    setIsCatalogDropdownOpen(false)
+    setStagesError('')
+    setHasUnsavedChanges(true)
+    setCopiedFromProductName(sourceProduct.nombre)
   }
 
 
@@ -209,7 +227,7 @@ export default function ProductosPage() {
     const selectedCats = availableCategorias.filter(c => stageFormData.categoria_ids.includes(c.id))
 
     if (editingStage) {
-      // Editar localmente
+      // Editar localmente (incluye refrescar el nombre en dependencias de otras etapas)
       const updated = stages.map(s => {
         if (s.id === editingStage.id) {
           return {
@@ -217,6 +235,14 @@ export default function ProductosPage() {
             nombre: stageFormData.nombre,
             dependencias: selectedDeps,
             categorias: selectedCats
+          }
+        }
+        if (s.dependencias?.some(d => d.id === editingStage.id)) {
+          return {
+            ...s,
+            dependencias: s.dependencias.map(d =>
+              d.id === editingStage.id ? { ...d, nombre: stageFormData.nombre } : d
+            )
           }
         }
         return s
@@ -253,7 +279,7 @@ export default function ProductosPage() {
   }
 
 
-  const handleDeleteStage = (stageId: number) => {
+  const handleDeleteStage = (stageId: number | string) => {
     if (!selectedProductForStages) return
     if (!confirm('¿Estás seguro de que deseas eliminar esta etapa localmente? Las dependencias se actualizarán automáticamente.')) return
 
@@ -302,6 +328,19 @@ export default function ProductosPage() {
     })
   }
 
+  const refreshProductsSilently = async () => {
+    try {
+      const data = await fetchProducts()
+      setProducts(data)
+      setSelectedProductForStages((prev) => {
+        if (!prev) return prev
+        return data.find((p) => p.id === prev.id) ?? prev
+      })
+    } catch (err) {
+      console.error('Error al refrescar productos:', err)
+    }
+  }
+
   const handleSaveChangesToServer = async () => {
     if (!selectedProductForStages) return
     setStagesError('')
@@ -322,8 +361,9 @@ export default function ProductosPage() {
     try {
       const updatedData = await syncEtapas(selectedProductForStages.id, formattedEtapas)
       setStages(topologicalSortEtapas(updatedData))
-      await loadCatalog()
+      await Promise.all([loadCatalog(), refreshProductsSilently()])
       setHasUnsavedChanges(false)
+      setCopiedFromProductName(null)
       showNotification('Etapas guardadas en el servidor correctamente')
     } catch (err: unknown) {
       setStagesError(err instanceof Error ? err.message : 'Error al guardar los cambios en el servidor')
@@ -356,6 +396,10 @@ export default function ProductosPage() {
   const filteredProducts = searchName.trim()
     ? products.filter((prod) => productMatchesQuery(prod, searchName))
     : products
+
+  const unconfiguredStagesCount = products.filter(
+    (prod) => prod.tiene_etapas_personalizadas === false
+  ).length
 
   useEffect(() => {
     setCurrentPage(1)
@@ -492,6 +536,20 @@ export default function ProductosPage() {
               Filtrar
             </button>
           </div>
+          {!loading && unconfiguredStagesCount > 0 && (
+            <div
+              className="flex items-center gap-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 px-3 py-1.5 rounded-lg self-start sm:self-auto"
+              title="Productos resaltados en rojo: sin etapas configuradas o solo con etapas por defecto"
+            >
+              <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+              <span>
+                <strong className="text-rose-200">{unconfiguredStagesCount}</strong>{' '}
+                {unconfiguredStagesCount === 1
+                  ? 'producto sin etapas personalizadas'
+                  : 'productos sin etapas personalizadas'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Listado de Productos */}
@@ -533,9 +591,26 @@ export default function ProductosPage() {
                   <tbody className="divide-y divide-slate-800 text-sm">
                     {filteredProducts.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((product) => {
                       const logoUrl = product.imagen_principal?.url || product.imagenes?.[0]?.url
+                      const needsCustomStages = product.tiene_etapas_personalizadas === false
+                      const hasZeroStages = product.etapas_count === 0
                       return (
-                        <tr key={product.id} className="hover:bg-slate-800/40 text-slate-300 transition duration-100">
-                          <td className="px-6 py-4 font-mono text-xs text-slate-500">#{product.id}</td>
+                        <tr
+                          key={product.id}
+                          className={
+                            needsCustomStages
+                              ? 'bg-rose-950/35 hover:bg-rose-950/55 text-slate-200 transition duration-100'
+                              : 'hover:bg-slate-800/40 text-slate-300 transition duration-100'
+                          }
+                        >
+                          <td
+                            className={`px-6 py-4 font-mono text-xs border-l-4 ${
+                              needsCustomStages
+                                ? 'border-l-rose-500 text-rose-300/80'
+                                : 'border-l-transparent text-slate-500'
+                            }`}
+                          >
+                            #{product.id}
+                          </td>
                           <td className="px-6 py-4">
                             {logoUrl ? (
                               <div className="w-10 h-10 rounded-lg overflow-hidden border border-slate-700 bg-slate-950 relative flex items-center justify-center group shadow">
@@ -557,6 +632,18 @@ export default function ProductosPage() {
                             {product.sku && (
                               <span className="block text-[11px] font-mono text-blue-400 mt-0.5">
                                 SKU: {product.sku}
+                              </span>
+                            )}
+                            {needsCustomStages && (
+                              <span
+                                className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                                title={
+                                  hasZeroStages
+                                    ? 'Este producto aún no tiene etapas de fabricación configuradas'
+                                    : 'Este producto solo tiene etapas por defecto (sin etapas personalizadas de fabricación)'
+                                }
+                              >
+                                {hasZeroStages ? 'Sin etapas' : 'Solo etapas default'}
                               </span>
                             )}
                           </td>
@@ -586,10 +673,29 @@ export default function ProductosPage() {
                               </button>
                               <button
                                 onClick={() => handleOpenStagesModal(product)}
-                                className="text-slate-400 hover:text-white p-1 hover:bg-slate-800 rounded transition flex items-center justify-center text-xs"
-                                title="Gestionar etapas"
+                                className={`relative p-1 rounded transition flex items-center justify-center text-xs ${
+                                  needsCustomStages
+                                    ? 'text-rose-300 hover:text-rose-100 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35'
+                                    : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                }`}
+                                title={
+                                  needsCustomStages
+                                    ? hasZeroStages
+                                      ? 'Gestionar etapas (0 — sin etapas)'
+                                      : `Gestionar etapas (${product.etapas_count ?? 0} — solo etapas default)`
+                                    : `Gestionar etapas (${product.etapas_count ?? 0})`
+                                }
                               >
                                 ⚙️
+                                {(product.etapas_count ?? 0) > 0 && (
+                                  <span
+                                    className={`absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-bold leading-[14px] text-white text-center ${
+                                      needsCustomStages ? 'bg-rose-600' : 'bg-emerald-600'
+                                    }`}
+                                  >
+                                    {product.etapas_count}
+                                  </span>
+                                )}
                               </button>
                               <button
                                 onClick={() => handleOpenEditModal(product)}
@@ -747,6 +853,7 @@ export default function ProductosPage() {
             isOpen={isStagesModalOpen}
             onClose={() => {
               if (hasUnsavedChanges && !confirm('Tienes cambios sin guardar en el servidor. ¿Deseas cerrar igualmente y descartar los cambios?')) return;
+              setCopiedFromProductName(null)
               setIsStagesModalOpen(false)
             }}
             className="max-w-5xl h-[85vh] p-6 flex flex-col text-slate-300"
@@ -773,6 +880,34 @@ export default function ProductosPage() {
                 </button>
               </div>
             </div>
+
+            {/* Copiar etapas de otro producto (activos y archivados) */}
+            <CopyProductStagesControl
+              currentProductId={selectedProductForStages.id}
+              disabled={loadingStages}
+              onCopyStages={handleCopyStagesFromProduct}
+              onError={setStagesError}
+            />
+
+            {/* Feedback banner tras copiar etapas */}
+            {copiedFromProductName && (
+              <div className="mb-4 bg-blue-500/10 border border-blue-500/30 text-blue-200 px-4 py-2.5 rounded-lg flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span>📋</span>
+                  <span>
+                    Etapas copiadas de <strong className="text-white">{copiedFromProductName}</strong> — revisá/editá y guardá para aplicar.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCopiedFromProductName(null)}
+                  className="text-blue-300 hover:text-white px-1 transition"
+                  title="Ocultar aviso"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
 
             {/* Error inside modal */}
             {stagesError && (

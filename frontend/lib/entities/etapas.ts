@@ -195,3 +195,69 @@ export function topologicalSortEtapas(etapas: Etapa[]): Etapa[] {
     orden: nivel.get(keyDe(stage)) || 1
   }))
 }
+
+let copyBatchCounter = 0
+
+/**
+ * Clona etapas de un producto origen para usarlas como borrador editable en otro producto.
+ * Genera temp_ids nuevos y remapea todas las dependencias internas sin arrastrar
+ * etapa_producto_id ni etapa_id del producto origen.
+ */
+export function cloneEtapasForProduct(sourceStages: Etapa[], targetProductId: number): Etapa[] {
+  if (!sourceStages || sourceStages.length === 0) return []
+
+  copyBatchCounter += 1
+  const batchPrefix = `temp_copy_${Date.now()}_${copyBatchCounter}`
+  const nowIso = new Date().toISOString()
+
+  const idMap = new Map<number | string, string>()
+  sourceStages.forEach((stage, idx) => {
+    idMap.set(stage.id, `${batchPrefix}_${idx}`)
+  })
+
+  const baseByTempId = new Map<string, Etapa>()
+  const clonedStages: Etapa[] = sourceStages.map((stage, idx) => {
+    const tempId = `${batchPrefix}_${idx}`
+    const cloned: Etapa = {
+      id: tempId as unknown as number,
+      producto_id: targetProductId,
+      nombre: stage.nombre,
+      orden: stage.orden,
+      created_at: nowIso,
+      updated_at: nowIso,
+      categorias: (stage.categorias || []).map((cat) => ({ ...cat })),
+      dependencias: []
+    }
+    baseByTempId.set(tempId, cloned)
+    return cloned
+  })
+
+  sourceStages.forEach((stage, idx) => {
+    const myTempId = `${batchPrefix}_${idx}`
+    const targetStage = clonedStages[idx]
+    const seenDeps = new Set<string>()
+    const remappedDeps: Etapa[] = []
+
+    for (const dep of stage.dependencias || []) {
+      const mappedDepId = idMap.get(dep.id)
+      if (!mappedDepId || mappedDepId === myTempId || seenDeps.has(mappedDepId)) {
+        continue
+      }
+      const depBase = baseByTempId.get(mappedDepId)
+      if (depBase) {
+        seenDeps.add(mappedDepId)
+        remappedDeps.push({
+          id: depBase.id,
+          producto_id: targetProductId,
+          nombre: depBase.nombre,
+          orden: depBase.orden,
+          categorias: depBase.categorias
+        })
+      }
+    }
+
+    targetStage.dependencias = remappedDeps
+  })
+
+  return topologicalSortEtapas(clonedStages)
+}

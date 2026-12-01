@@ -16,7 +16,7 @@ use Illuminate\Support\Str;
  * - Conserva los atributos internos que no son de opciones (por ej. 'texto') agregados manualmente en la fábrica,
  *   así como la configuración de valor personalizado (permite_personalizado y placeholder) de atributos existentes.
  * - Guarda cada combinación exacta con su precio, SKU, stock y tiendanube_variant_id en producto_variantes.
- * - Asigna las etapas por defecto (diseño → produccion → finalizado) a todo producto nuevo.
+ * - Los productos nuevos se crean sin etapas de producción (se configuran manualmente o copiando de otro producto).
  */
 class TiendanubeProductImporter
 {
@@ -303,7 +303,6 @@ class TiendanubeProductImporter
 
             if ($esNuevo) {
                 $producto = Producto::create($campos);
-                $producto->asignarEtapasPorDefecto();
             } else {
                 // Actualizar campos y limpiar deleted_at en la misma sentencia para evitar colisiones con índices únicos parciales
                 $producto->fill($campos);

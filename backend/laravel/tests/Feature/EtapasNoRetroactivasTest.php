@@ -44,8 +44,9 @@ class EtapasNoRetroactivasTest extends TestCase
             'email' => 'john@example.com',
         ]);
 
-        // Etapas por defecto: diseño → produccion → finalizado
+        // Configurar etapas iniciales: diseño → produccion → finalizado
         $this->producto = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $this->producto->asignarEtapasPorDefecto();
     }
 
     public static function estadosViejos(): array
@@ -316,6 +317,7 @@ class EtapasNoRetroactivasTest extends TestCase
     {
         $viejo = $this->crearPedido('PED-1', [$this->producto]);
         $termo = Producto::create(['nombre' => 'Termo', 'precio' => 200]);
+        $termo->asignarEtapasPorDefecto();
 
         $this->actingAs($this->user)
             ->patchJson("/api/pedidos/{$viejo->id}", [

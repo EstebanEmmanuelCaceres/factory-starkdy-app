@@ -100,7 +100,7 @@ export const PaymentMethodField = ({
                     <div
                         role="group"
                         aria-labelledby="l-medio"
-                        className="grid grid-cols-3 gap-2"
+                        className="grid grid-cols-2 gap-2"
                     >
                         {MEDIOS_PAGO.map((m) => {
                             const selected = field.value === m.value
@@ -113,13 +113,13 @@ export const PaymentMethodField = ({
                                     aria-pressed={selected}
                                     onClick={() => field.onChange(m.value)}
                                     onBlur={field.onBlur}
-                                    className={`flex h-11 cursor-pointer items-center justify-start gap-2 rounded-[10px] border px-3 text-[13px] font-semibold transition ${selected
+                                    className={`flex h-11 min-w-0 cursor-pointer items-center justify-start gap-2 rounded-[10px] border px-3 text-[13px] font-semibold transition ${selected
                                         ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.5)]'
                                         : 'border-[#2a3a59] bg-[#08101d] text-[#8390ab] hover:border-[#3d517a] hover:bg-[#111c30] hover:text-[#e7ecf5]'
                                         }`}
                                 >
                                     <IconComponent className="h-4 w-4 shrink-0 stroke-current stroke-2 fill-none" />
-                                    {m.label}
+                                    <span className="truncate">{m.label}</span>
                                 </button>
                             )
                         })}
