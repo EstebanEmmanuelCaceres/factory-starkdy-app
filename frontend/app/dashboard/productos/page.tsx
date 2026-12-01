@@ -11,6 +11,7 @@ import {
   createProduct,
   updateProduct,
   deleteProduct,
+  productMatchesQuery,
   type Product,
   type CreateProductInput,
   type UpdateProductInput
@@ -147,6 +148,9 @@ export default function ProductosPage() {
 
   const handleAtributosSaved = (updated: Product) => {
     setProducts((prev) => prev.map((p) => (p.id === updated.id ? { ...p, atributos: updated.atributos } : p)))
+    setSelectedProductForAtributos((prev) =>
+      prev && prev.id === updated.id ? { ...prev, atributos: updated.atributos } : prev
+    )
     showNotification('Atributos guardados correctamente')
   }
 
@@ -328,15 +332,11 @@ export default function ProductosPage() {
     }
   }
 
-  const loadProducts = async (resetPage = false, overrideName?: string) => {
+  const loadProducts = async (resetPage = false) => {
     setLoading(true)
     setError('')
     try {
-      const filters: { nombre?: string } = {}
-      const nameToSearch = overrideName !== undefined ? overrideName : searchName
-      if (nameToSearch) filters.nombre = nameToSearch
-
-      const data = await fetchProducts(filters)
+      const data = await fetchProducts()
       setProducts(data)
       if (resetPage) {
         setCurrentPage(1)
@@ -354,8 +354,12 @@ export default function ProductosPage() {
   }, [])
 
   const filteredProducts = searchName.trim()
-    ? products.filter((prod) => (prod.nombre || '').toLowerCase().includes(searchName.toLowerCase().trim()))
+    ? products.filter((prod) => productMatchesQuery(prod, searchName))
     : products
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchName])
 
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(filteredProducts.length / pageSize))
@@ -473,7 +477,7 @@ export default function ProductosPage() {
             <div className="relative">
               <input
                 type="text"
-                placeholder="Buscar por nombre..."
+                placeholder="Buscar por nombre o SKU..."
                 value={searchName}
                 onChange={(e) => setSearchName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && loadProducts(true)}
@@ -497,7 +501,7 @@ export default function ProductosPage() {
               <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent"></div>
               <span className="text-sm">Cargando productos de la base de datos...</span>
             </div>
-          ) : products.length === 0 ? (
+          ) : filteredProducts.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-3">
               <span className="text-4xl">📦</span>
               <span className="text-sm font-medium">No se encontraron productos registrados</span>
@@ -505,7 +509,7 @@ export default function ProductosPage() {
                 <button
                   onClick={() => {
                     setSearchName('')
-                    loadProducts(true, '')
+                    loadProducts(true)
                   }}
                   className="text-xs text-blue-500 hover:underline mt-1"
                 >
@@ -611,7 +615,7 @@ export default function ProductosPage() {
               </div>
               <Pagination
                 currentPage={currentPage}
-                totalItems={products.length}
+                totalItems={filteredProducts.length}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
               />

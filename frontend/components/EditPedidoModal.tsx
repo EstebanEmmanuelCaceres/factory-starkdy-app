@@ -4,11 +4,12 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import Modal from '@/components/Modal'
 import { type Pedido, updatePedido, getPedido, type UpdatePedidoInput } from '@/lib/pedidos'
 import { fetchClientes, type Cliente } from '@/lib/clientes'
-import { fetchProducts, type Product } from '@/lib/products'
+import ClienteCreateForm from '@/components/ClienteCreateForm'
+import { fetchProducts, productMatchesQuery, type Product } from '@/lib/products'
 import { type User } from '@/lib/auth'
 import type { ValoresAtributos } from '@/lib/entities/atributos'
 import { AtributosLineaFields } from '@/components/PedidoAtributos/AtributosLineaFields'
-import { claveLinea, normalizarValores, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
+import { atributosPersonalizadosVacios, claveLinea, normalizarValores, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
 
 // Línea del pedido en edición: un producto puede repetirse con distintos atributos
 interface LineaEdicion {
@@ -38,11 +39,13 @@ export default function EditPedidoModal({
 }: EditPedidoModalProps) {
   const [clientesList, setClientesList] = useState<Cliente[]>(propClientes || [])
   const [productosList, setProductosList] = useState<Product[]>(propProductos || [])
+  const [pedidoProductos, setPedidoProductos] = useState<Product[]>(pedido?.productos || [])
 
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [showCustomValidation, setShowCustomValidation] = useState(false)
 
   // Form State
   const [formData, setFormData] = useState({
@@ -59,6 +62,11 @@ export default function EditPedidoModal({
   const nextUid = useRef(0)
   const nuevoUid = () => `nueva-${nextUid.current++}`
   const [productSearchQuery, setProductSearchQuery] = useState('')
+
+  // Buscador de cliente: null = mostrar el cliente seleccionado; string = texto que se está escribiendo
+  const [clientQuery, setClientQuery] = useState<string | null>(null)
+  const [isClientDropdownOpen, setIsClientDropdownOpen] = useState(false)
+  const [isCreateClienteOpen, setIsCreateClienteOpen] = useState(false)
 
   // Cargar catálogos si no vienen por props
   useEffect(() => {
@@ -96,9 +104,12 @@ export default function EditPedidoModal({
   // Cargar datos del pedido seleccionado cuando se abre el modal
   useEffect(() => {
     if (!isOpen || !pedido) return
+    setClientQuery(null)
+    setIsClientDropdownOpen(false)
 
     setError('')
     setSuccess('')
+    setShowCustomValidation(false)
     setLoading(true)
 
     const initFormData = async () => {
@@ -113,6 +124,8 @@ export default function EditPedidoModal({
             console.error('Error al obtener datos frescos del pedido:', err)
           }
         }
+
+        setPedidoProductos(current.productos || [])
 
         // Cada entrada de current.productos es una línea (con su pivot)
         setLineas((current.productos || []).map((p, i) => ({
@@ -148,22 +161,26 @@ export default function EditPedidoModal({
   }, [isOpen, pedido])
 
   const getProduct = (productId: number) =>
-    productosList.find((p) => p.id === productId) ?? pedido?.productos?.find((p) => p.id === productId)
+    productosList.find((p) => p.id === productId) ??
+    pedidoProductos.find((p) => p.id === productId) ??
+    pedido?.productos?.find((p) => p.id === productId)
 
-  // Líneas repetidas: mismo producto con los mismos atributos (no se pueden guardar así)
+  // Líneas repetidas: mismo producto con los mismos atributos (no se pueden guardar así).
+  // Se omiten las líneas con atributos personalizados aún vacíos para no colisionar con la opción por defecto.
   const lineasRepetidas = useMemo(() => {
     const vistas = new Map<string, number>()
-    for (const l of lineas) {
+    const completas = lineas.filter((l) => atributosPersonalizadosVacios(getProduct(l.productId), l.atributos).length === 0)
+    for (const l of completas) {
       const key = claveLinea(l.productId, normalizarValores(getProduct(l.productId), l.atributos))
       vistas.set(key, (vistas.get(key) ?? 0) + 1)
     }
     return new Set(
-      lineas
+      completas
         .filter((l) => (vistas.get(claveLinea(l.productId, normalizarValores(getProduct(l.productId), l.atributos))) ?? 0) > 1)
         .map((l) => l.uid)
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineas, productosList])
+  }, [lineas, productosList, pedidoProductos])
 
   const handleAgregarLinea = (productId: number) => {
     setLineas((prev) => [
@@ -198,6 +215,15 @@ export default function EditPedidoModal({
     }
 
     const precioNum = parseFloat(formData.precio)
+
+    const hayPersonalizadosVacios = lineas.some(
+      (l) => atributosPersonalizadosVacios(getProduct(l.productId), l.atributos).length > 0
+    )
+    if (hayPersonalizadosVacios) {
+      setShowCustomValidation(true)
+      setError('Hay atributos con valor personalizado vacío. Completá el valor o elegí una opción estándar.')
+      return
+    }
 
     if (lineasRepetidas.size > 0) {
       setError('Hay productos repetidos con los mismos atributos. Cambiá algún atributo o dejá una sola línea con la cantidad total.')
@@ -242,6 +268,34 @@ export default function EditPedidoModal({
 
   if (!pedido) return null
 
+  const selectedCliente = clientesList.find((c) => c.id.toString() === formData.cliente_id) || null
+  const clienteLabel = (c: Cliente) =>
+    `${c.nombre_cliente}${c.nombre_empresa ? ` (${c.nombre_empresa})` : ''}`
+  const clientInputValue = clientQuery !== null ? clientQuery : selectedCliente ? clienteLabel(selectedCliente) : ''
+  const clientFilterText = (clientQuery || '').toLowerCase().trim()
+  const filteredClientes = clientesList.filter((c) => {
+    if (!clientFilterText) return true
+    return (
+      (c.nombre_cliente || '').toLowerCase().includes(clientFilterText) ||
+      (c.nombre_empresa || '').toLowerCase().includes(clientFilterText) ||
+      (c.email || '').toLowerCase().includes(clientFilterText) ||
+      (c.telefono || '').toLowerCase().includes(clientFilterText) ||
+      (c.dni || '').toLowerCase().includes(clientFilterText)
+    )
+  })
+
+  const handleSelectCliente = (c: Cliente) => {
+    setFormData((prev) => ({ ...prev, cliente_id: c.id.toString() }))
+    setClientQuery(null)
+    setIsClientDropdownOpen(false)
+  }
+
+  const handleClienteCreated = (c: Cliente) => {
+    setClientesList((prev) => [c, ...prev.filter((x) => x.id !== c.id)])
+    handleSelectCliente(c)
+    setIsCreateClienteOpen(false)
+  }
+
   return (
     <Modal
       isOpen={isOpen}
@@ -283,18 +337,77 @@ export default function EditPedidoModal({
             <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
               Cliente
             </label>
-            <select
-              value={formData.cliente_id}
-              onChange={(e) => setFormData({ ...formData, cliente_id: e.target.value })}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
-            >
-              <option value="">-- Seleccionar Cliente --</option>
-              {clientesList.map((cli) => (
-                <option key={cli.id} value={cli.id}>
-                  {cli.nombre_cliente} {cli.nombre_empresa ? `(${cli.nombre_empresa})` : ''}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Buscar cliente por nombre, empresa, email, teléfono..."
+                value={clientInputValue}
+                onChange={(e) => {
+                  setClientQuery(e.target.value)
+                  setIsClientDropdownOpen(true)
+                }}
+                onFocus={(e) => {
+                  setClientQuery('')
+                  setIsClientDropdownOpen(true)
+                  e.currentTarget.select()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (filteredClientes.length === 1) handleSelectCliente(filteredClientes[0])
+                  } else if (e.key === 'Escape') {
+                    setClientQuery(null)
+                    setIsClientDropdownOpen(false)
+                  }
+                }}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
+              />
+
+              {isClientDropdownOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => {
+                      setIsClientDropdownOpen(false)
+                      setClientQuery(null)
+                    }}
+                  />
+                  <div className="absolute z-50 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg shadow-xl divide-y divide-slate-900 text-left">
+                    {filteredClientes.map((c) => (
+                      <div
+                        key={c.id}
+                        onClick={() => handleSelectCliente(c)}
+                        className={`px-3.5 py-2 cursor-pointer text-sm transition flex justify-between items-center hover:bg-slate-900 ${
+                          c.id.toString() === formData.cliente_id ? 'text-blue-400' : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <div>
+                          <span className="font-semibold">{c.nombre_cliente}</span>
+                          {c.nombre_empresa && (
+                            <span className="text-xs text-slate-500 block">{c.nombre_empresa}</span>
+                          )}
+                        </div>
+                        {c.email && <span className="text-xs text-slate-500">{c.email}</span>}
+                      </div>
+                    ))}
+                    {filteredClientes.length === 0 && (
+                      <div className="px-3.5 py-2 text-xs text-slate-500 italic text-center">
+                        No se encontraron clientes{clientQuery?.trim() ? ` para “${clientQuery.trim()}”` : ''}.
+                      </div>
+                    )}
+                    <div
+                      onClick={() => {
+                        setIsClientDropdownOpen(false)
+                        setIsCreateClienteOpen(true)
+                      }}
+                      className="px-3.5 py-2 cursor-pointer text-sm font-semibold text-blue-400 hover:bg-slate-900 hover:text-blue-300 transition sticky bottom-0 bg-slate-950"
+                    >
+                      ➕ Crear cliente{clientQuery?.trim() ? ` “${clientQuery.trim()}”` : ' nuevo'}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Fecha de Entrega y Prioridad */}
@@ -390,7 +503,7 @@ export default function EditPedidoModal({
             <div className="mb-2">
               <input
                 type="text"
-                placeholder="Filtrar productos..."
+                placeholder="Filtrar productos por nombre o SKU..."
                 value={productSearchQuery}
                 onChange={(e) => setProductSearchQuery(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500 transition"
@@ -401,7 +514,7 @@ export default function EditPedidoModal({
             ) : (
               <div className="bg-slate-950 border border-slate-800 rounded-lg p-2 max-h-40 overflow-y-auto space-y-1">
                 {productosList
-                  .filter((prod) => (prod.nombre || '').toLowerCase().includes(productSearchQuery.toLowerCase().trim()))
+                  .filter((prod) => productMatchesQuery(prod, productSearchQuery))
                   .map((prod) => {
                     const enPedido = lineas.filter((l) => l.productId === prod.id).length
                     return (
@@ -446,7 +559,17 @@ export default function EditPedidoModal({
                       className={`rounded-lg border p-2.5 space-y-2 ${repetida ? 'border-rose-500/50 bg-rose-500/5' : 'border-slate-800 bg-slate-950/60'}`}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-xs font-bold text-slate-200">{product?.nombre ?? `Producto #${linea.productId}`}</span>
+                        <span className="min-w-0 flex-1 truncate text-xs font-bold text-slate-200">
+                          {product?.nombre ?? `Producto #${linea.productId}`}
+                          {product?.deleted_at && (
+                            <span
+                              className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 align-middle"
+                              title="Este producto fue archivado del catálogo activo"
+                            >
+                              Archivado
+                            </span>
+                          )}
+                        </span>
                         <span className="text-[10px] text-slate-400 font-semibold">Cant:</span>
                         <input
                           type="number"
@@ -473,6 +596,7 @@ export default function EditPedidoModal({
                           compact
                           product={product}
                           value={linea.atributos}
+                          showValidationErrors={showCustomValidation}
                           onChange={(atributos) => handleCambiarLinea(linea.uid, { atributos })}
                         />
                       )}
@@ -517,6 +641,25 @@ export default function EditPedidoModal({
           </div>
         </form>
       )}
+
+      <Modal
+        isOpen={isCreateClienteOpen}
+        onClose={() => setIsCreateClienteOpen(false)}
+        className="max-w-2xl p-6"
+        containerClassName="z-[110]"
+      >
+        <h3 className="text-lg font-bold text-white mb-4">Registrar Nuevo Cliente</h3>
+        <ClienteCreateForm
+          initialNombre={clientQuery?.trim() || ''}
+          existingClientes={clientesList}
+          onCreated={handleClienteCreated}
+          onSelectExisting={(c) => {
+            handleSelectCliente(c)
+            setIsCreateClienteOpen(false)
+          }}
+          onCancel={() => setIsCreateClienteOpen(false)}
+        />
+      </Modal>
     </Modal>
   )
 }

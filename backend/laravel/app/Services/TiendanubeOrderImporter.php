@@ -6,6 +6,7 @@ use App\Models\Cliente;
 use App\Models\Pago;
 use App\Models\Pedido;
 use App\Models\Producto;
+use App\Models\ProductoVariante;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -37,6 +38,8 @@ class TiendanubeOrderImporter
 
             if (!$pedido) {
                 $pedido = $this->crearPedido($orden);
+            } elseif ($pedido->trashed()) {
+                return $pedido;
             }
 
             if (($orden['payment_status'] ?? null) === 'paid') {
@@ -49,6 +52,34 @@ class TiendanubeOrderImporter
 
             return $pedido->fresh();
         });
+    }
+
+    /**
+     * Procesa una orden que llegó por polling (GET /orders). Solo se importan las pagadas;
+     * las canceladas cancelan el pedido si ya existía y el resto se ignora hasta que se paguen.
+     *
+     * @return 'creada'|'existente'|'cancelada'|'ignorada'
+     */
+    public function sincronizar(array $orden): string
+    {
+        if (($orden['status'] ?? null) === 'cancelled') {
+            $pedido = Pedido::where('tiendanube_order_id', (string) $orden['id'])->first();
+            if (!$pedido || $pedido->estado === 'cancelado') {
+                return 'ignorada';
+            }
+            $this->cancelar($orden['id']);
+
+            return 'cancelada';
+        }
+
+        if (($orden['payment_status'] ?? null) !== 'paid') {
+            return 'ignorada';
+        }
+
+        $existia = Pedido::withTrashed()->where('tiendanube_order_id', (string) $orden['id'])->exists();
+        $this->importar($orden);
+
+        return $existia ? 'existente' : 'creada';
     }
 
     /** Orden cancelada en Tiendanube → pedido cancelado (si ya existe). */
@@ -87,7 +118,7 @@ class TiendanubeOrderImporter
 
         $this->lineasService->sincronizar($pedido, $lineas);
 
-        // TODO: Generación automática de tareas de fabricación ($pedido->generarTareas()).
+        // Generación automática de tareas de fabricación ($pedido->generarTareas()).
         // Si hay productos del sistema mapeados, se generan las etapas correspondientes.
         // Si los productos se cargarán a mano más tarde, las tareas se generan al guardar el pedido editado.
         if (!empty($lineas)) {
@@ -178,22 +209,100 @@ class TiendanubeOrderImporter
         foreach ($orden['products'] ?? [] as $item) {
             $cantidad = max(1, (int) ($item['quantity'] ?? 1));
             $sku = trim((string) ($item['sku'] ?? ''));
-            $producto = $this->productoDe($sku, (string) ($item['name'] ?? ''));
+            [$producto, $atributos] = $this->resolverProductoYAtributos($item, $sku);
 
             if (!$producto) {
                 $sinMapear[] = ($item['name'] ?? 'Producto') . ' x' . $cantidad . ($sku !== '' ? " (SKU {$sku})" : ' (sin SKU)');
                 continue;
             }
 
-            // Un mismo producto no puede repetirse en dos líneas sin atributos: se suma la cantidad
-            if (isset($lineas[$producto->id])) {
-                $lineas[$producto->id]['cantidad'] += $cantidad;
+            ksort($atributos);
+            $clave = $producto->id . '|' . json_encode($atributos, JSON_UNESCAPED_UNICODE);
+
+            // Un mismo producto con los mismos atributos se agrupa sumando la cantidad
+            if (isset($lineas[$clave])) {
+                $lineas[$clave]['cantidad'] += $cantidad;
             } else {
-                $lineas[$producto->id] = ['producto_id' => $producto->id, 'cantidad' => $cantidad, 'atributos' => []];
+                $lineas[$clave] = ['producto_id' => $producto->id, 'cantidad' => $cantidad, 'atributos' => $atributos];
             }
         }
 
         return [array_values($lineas), $sinMapear];
+    }
+
+    /**
+     * Resuelve el producto local y los atributos elegidos de un ítem de orden de Tiendanube.
+     * Prioridad: tiendanube_variant_id → SKU en variantes → tiendanube_product_id → SKU en productos → nombre exacto.
+     *
+     * @return array{0: ?Producto, 1: array<string, string>}
+     */
+    private function resolverProductoYAtributos(array $item, string $sku): array
+    {
+        $variantId = isset($item['variant_id']) ? trim((string) $item['variant_id']) : '';
+        if ($variantId !== '') {
+            $variante = ProductoVariante::where('tiendanube_variant_id', $variantId)->with('producto')->first();
+            if ($variante && $variante->producto) {
+                return [$variante->producto, (array) $variante->valores];
+            }
+        }
+
+        if ($sku !== '') {
+            $variante = ProductoVariante::where('sku', $sku)->with('producto')->first();
+            if ($variante && $variante->producto) {
+                return [$variante->producto, (array) $variante->valores];
+            }
+        }
+
+        $producto = null;
+        $productId = isset($item['product_id']) ? trim((string) $item['product_id']) : '';
+        if ($productId !== '') {
+            $producto = Producto::where('tiendanube_product_id', $productId)->first();
+        }
+
+        if (!$producto) {
+            $producto = $this->productoDe($sku, (string) ($item['name'] ?? ''));
+        }
+
+        if (!$producto) {
+            return [null, []];
+        }
+
+        $atributos = $this->mapearVariantValues($producto, $item['variant_values'] ?? []);
+
+        return [$producto, $atributos];
+    }
+
+    /**
+     * Empareja variant_values de Tiendanube con los atributos 'opciones' del producto en orden posicional.
+     *
+     * @return array<string, string>
+     */
+    private function mapearVariantValues(Producto $producto, mixed $variantValues): array
+    {
+        if (!is_array($variantValues) || empty($variantValues)) {
+            return [];
+        }
+
+        $defsOpciones = collect($producto->atributos ?? [])
+            ->filter(fn ($a) => ($a['tipo'] ?? null) === 'opciones')
+            ->values();
+
+        $resultado = [];
+        foreach ($defsOpciones as $idx => $def) {
+            $raw = $variantValues[$idx] ?? null;
+            if (!is_string($raw) || trim($raw) === '') {
+                continue;
+            }
+            $norm = mb_strtolower(trim($raw));
+            $opcion = collect($def['opciones'] ?? [])->first(fn ($o) => mb_strtolower(trim((string) ($o['valor'] ?? ''))) === $norm);
+            if ($opcion) {
+                $resultado[$def['clave']] = $opcion['valor'];
+            } elseif (($def['permite_personalizado'] ?? false) === true) {
+                $resultado[$def['clave']] = mb_substr(trim($raw), 0, 1000);
+            }
+        }
+
+        return $resultado;
     }
 
     /**

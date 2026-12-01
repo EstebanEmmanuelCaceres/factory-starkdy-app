@@ -11,6 +11,7 @@ use App\Models\ComentarioPedido;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 use App\Services\PedidoWorkflowService;
@@ -276,7 +277,7 @@ class PedidoController extends Controller
             'medio_pago_inicial' => 'nullable|string|max:255',
             'observaciones_pago_inicial' => 'nullable|string|max:1000',
             'productos' => 'nullable|array',
-            'productos.*.id' => 'required|exists:productos,id',
+            'productos.*.id' => ['required', Rule::exists('productos', 'id')->whereNull('deleted_at')],
             'productos.*.cantidad' => 'required|integer|min:1',
             'productos.*.atributos' => 'nullable|array',
             'asignaciones' => 'nullable|array',
@@ -480,7 +481,11 @@ class PedidoController extends Controller
             'fecha_entrega.date' => 'La fecha estimada de entrega debe ser una fecha válida.',
             'prioridad.in' => 'La prioridad seleccionada no es válida.',
             'codigo.unique' => 'El código del pedido ya existe.',
+            'productos.*.id.exists' => 'Uno de los productos seleccionados no existe.',
         ];
+
+        // Se permiten productos activos y los ya asociados a este pedido (aunque tengan soft delete)
+        $productosActualesIds = $pedido->productos()->pluck('productos.id')->unique()->all();
 
         $validator = Validator::make($request->all(), [
             'cliente_id' => 'sometimes|required|exists:clientes,id',
@@ -493,7 +498,15 @@ class PedidoController extends Controller
             'descripcion' => 'sometimes|nullable|string',
             'tipo_pago' => 'sometimes|nullable|string|in:unico,parcial',
             'productos' => 'sometimes|array',
-            'productos.*.id' => 'required|exists:productos,id',
+            'productos.*.id' => [
+                'required',
+                Rule::exists('productos', 'id')->where(function ($query) use ($productosActualesIds) {
+                    $query->whereNull('deleted_at');
+                    if (!empty($productosActualesIds)) {
+                        $query->orWhereIn('id', $productosActualesIds);
+                    }
+                }),
+            ],
             'productos.*.cantidad' => 'required|integer|min:1',
             'productos.*.atributos' => 'nullable|array',
             'asignaciones' => 'nullable|array',
@@ -1013,10 +1026,10 @@ class PedidoController extends Controller
     {
         /** @var User|null $currentUser */
         $currentUser = Auth::user();
-        if (!$currentUser || !$currentUser->isAdminOrEncargado()) {
+        if (!$currentUser || (!$currentUser->isAdminOrEncargado() && !$currentUser->isVendedor())) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'No autorizado. Solo administradores o encargados pueden acceder al módulo de despacho.'
+                'message' => 'No autorizado. Solo administradores, encargados o vendedores pueden acceder al módulo de despacho.'
             ], 403);
         }
 
@@ -1039,6 +1052,11 @@ class PedidoController extends Controller
             ->whereHas('ultimoEstado', function ($q) {
                 $q->where('estado', 'completado');
             });
+
+        // Restricción por rol: si es vendedor, solo ve sus propios pedidos listos para despacho
+        if ($currentUser->isVendedor()) {
+            $query->where('user_id', $currentUser->id);
+        }
 
         $isEncargado = in_array($currentUser->role?->slug, ['encargado', 'encargada'], true);
 

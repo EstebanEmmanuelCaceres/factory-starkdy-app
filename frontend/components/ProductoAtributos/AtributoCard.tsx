@@ -60,7 +60,44 @@ export const AtributoCard = ({ atributo, index, esPrimero, esUltimo, editor }: A
         </div>
       )}
 
-      {tieneOpciones(atributo) && <OpcionesEditor atributo={atributo} index={index} editor={editor} />}
+      {tieneOpciones(atributo) && (
+        <>
+          <OpcionesEditor atributo={atributo} index={index} editor={editor} />
+
+          <div className="space-y-2.5 border-t border-slate-800/80 pt-3">
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(atributo.permite_personalizado)}
+                onChange={(e) => editor.actualizar(index, { permite_personalizado: e.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-950 text-blue-600 focus:ring-blue-500 focus:ring-offset-slate-900 cursor-pointer"
+              />
+              <span>
+                <span className="block text-xs font-semibold text-slate-200">
+                  Permitir valor personalizado (Otra...)
+                </span>
+                <span className="block text-[11px] text-slate-500">
+                  Al cargar un pedido se podrá escribir un valor fuera de las opciones de arriba.
+                </span>
+              </span>
+            </label>
+
+            {atributo.permite_personalizado && (
+              <div>
+                <label className={labelClass}>Texto de ejemplo para el valor personalizado (opcional)</label>
+                <input
+                  type="text"
+                  value={atributo.placeholder ?? ''}
+                  onChange={(e) => editor.actualizar(index, { placeholder: e.target.value })}
+                  maxLength={100}
+                  className={inputClass}
+                  placeholder="Ej: 6cm x 4cm"
+                />
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {atributo.tipo === 'color' && (
         <p className="text-xs text-slate-500">🎨 El color se elige al cargar cada pedido. No suma recargo.</p>

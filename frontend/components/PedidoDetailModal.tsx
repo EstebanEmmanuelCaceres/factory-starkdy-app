@@ -37,6 +37,9 @@ export interface PedidoDetailModalProps {
   onOpenGallery?: (pedido: Pedido) => void
   onOpenPayments?: (pedido: Pedido) => void
   onOpenEdit?: (pedido: Pedido) => void
+  canChangeStatus?: boolean
+  canEditDescription?: boolean
+  clientShippingOnly?: boolean
   // Si se pasa, aparece "Crear reposición" (solo pedidos enviados, admin y encargado/a)
   onOpenReposicion?: (pedido: Pedido) => void
 }
@@ -50,6 +53,9 @@ export default function PedidoDetailModal({
   onOpenGallery,
   onOpenPayments,
   onOpenEdit,
+  canChangeStatus = true,
+  canEditDescription = true,
+  clientShippingOnly = false,
   onOpenReposicion
 }: PedidoDetailModalProps) {
   const [currentPedido, setCurrentPedido] = useState<Pedido | null>(pedido)
@@ -174,6 +180,7 @@ export default function PedidoDetailModal({
   }
 
   const handleStatusChange = async (newEstado: string) => {
+    if (!canChangeStatus) return
     try {
       setError('')
       const updated = await updatePedido(currentPedido.id, { estado: newEstado })
@@ -186,6 +193,7 @@ export default function PedidoDetailModal({
   }
 
   const handleSaveDescription = async () => {
+    if (!canEditDescription) return
     try {
       setError('')
       const updated = await updatePedido(currentPedido.id, { comentario: tempComentario, descripcion: tempComentario })
@@ -612,11 +620,17 @@ export default function PedidoDetailModal({
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     Estado:
                   </span>
-                  <SelectStatus
-                    value={currentPedido.estado}
-                    onChange={handleStatusChange}
-                    options={PEDIDO_STATE_OPTIONS}
-                  />
+                  {canChangeStatus ? (
+                    <SelectStatus
+                      value={currentPedido.estado}
+                      onChange={handleStatusChange}
+                      options={PEDIDO_STATE_OPTIONS}
+                    />
+                  ) : (
+                    <span className="text-xs font-bold text-blue-400 pr-1">
+                      {PEDIDO_STATE_OPTIONS.find((opt) => opt.value === currentPedido.estado)?.label || currentPedido.estado}
+                    </span>
+                  )}
                 </div>
 
                 {/* Aviso de Pago en Encabezado para Encargada */}
@@ -691,7 +705,7 @@ export default function PedidoDetailModal({
               </div>
             </div>
 
-            {/* Botones de acción: Reposición, Editar Pedido, Galería */}
+            {/* Botones de acción: Reposición, Remito, Editar Pedido, Galería */}
             <div className="flex flex-wrap items-center gap-2.5 justify-self-end sm:col-start-2 sm:row-start-1 lg:col-start-3">
               {onOpenReposicion && (
                 <BotonReponer pedido={currentPedido} onClick={onOpenReposicion} variante="detalle" />
@@ -708,7 +722,6 @@ export default function PedidoDetailModal({
                 }}
                 onError={setError}
               />
-
               {onOpenEdit && isAuthorizedRole && !isOperario && (
                 <button
                   type="button"
@@ -831,13 +844,15 @@ export default function PedidoDetailModal({
                   <strong>&quot;Listo para producción&quot;</strong>.
                 </p>
               </div>
-              <button
-                onClick={() => handleStatusChange('listo_para_produccion')}
-                className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition shadow-lg shadow-cyan-600/20 hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5"
-              >
-                <span>🚀</span>
-                <span>Pasar a Listo para Producción</span>
-              </button>
+              {canChangeStatus && (
+                <button
+                  onClick={() => handleStatusChange('listo_para_produccion')}
+                  className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition shadow-lg shadow-cyan-600/20 hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5"
+                >
+                  <span>🚀</span>
+                  <span>Pasar a Listo para Producción</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -852,7 +867,7 @@ export default function PedidoDetailModal({
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <span>📝</span> Descripción
                 </h3>
-                {!isEditCommentActive && (
+                {canEditDescription && !isEditCommentActive && (
                   <button
                     type="button"
                     onClick={() => setIsEditCommentActive(true)}
@@ -863,7 +878,7 @@ export default function PedidoDetailModal({
                 )}
               </div>
 
-              {isEditCommentActive ? (
+              {canEditDescription && isEditCommentActive ? (
                 <div className="space-y-2">
                   <textarea
                     value={tempComentario}
@@ -894,9 +909,11 @@ export default function PedidoDetailModal({
                 </div>
               ) : (
                 <div
-                  onClick={() => setIsEditCommentActive(true)}
-                  className="bg-slate-950/40 border border-slate-850 p-4 rounded-xl cursor-pointer hover:border-blue-500/50 hover:bg-slate-900/60 transition group"
-                  title="Haz clic para editar la descripción"
+                  onClick={canEditDescription ? () => setIsEditCommentActive(true) : undefined}
+                  className={`bg-slate-950/40 border border-slate-850 p-4 rounded-xl transition group ${
+                    canEditDescription ? 'cursor-pointer hover:border-blue-500/50 hover:bg-slate-900/60' : ''
+                  }`}
+                  title={canEditDescription ? 'Haz clic para editar la descripción' : undefined}
                 >
                   {(currentPedido.comentario || currentPedido.descripcion) ? (
                     <p className="text-sm text-slate-300 whitespace-pre-wrap group-hover:text-white transition">
@@ -956,6 +973,14 @@ export default function PedidoDetailModal({
                             <div className="min-w-0 sm:max-w-[40%] sm:shrink-0">
                               <span className="text-sm font-bold text-white block">
                                 {prod.nombre}
+                                {prod.deleted_at && (
+                                  <span
+                                    className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 align-middle"
+                                    title="Este producto fue archivado del catálogo activo"
+                                  >
+                                    Archivado
+                                  </span>
+                                )}
                               </span>
                               {/* Cantidad bien visible: es lo primero que se mira al producir */}
                               <span className="mt-1 inline-flex items-baseline gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-blue-200">
@@ -1370,6 +1395,7 @@ export default function PedidoDetailModal({
       <ClientDetailModal
         clienteId={clientIdForModal}
         canEdit={!isOperario}
+        shippingOnly={clientShippingOnly}
         onClientUpdated={(updatedCliente) =>
           actualizarPedidoLocal({ cliente: updatedCliente })
         }
