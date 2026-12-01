@@ -10,6 +10,7 @@ export interface CambiosAtributo {
   etiqueta?: string
   prefijo_etiqueta?: string
   placeholder?: string
+  permite_personalizado?: boolean
   recargo?: number
 }
 
@@ -70,7 +71,14 @@ export const useAtributosProducto = (producto: Product | null, abierto: boolean)
 
   const actualizar = useCallback(
     (index: number, cambios: CambiosAtributo) =>
-      modificarAtributo(index, (a) => ({ ...a, ...cambios }) as AtributoProducto),
+      modificarAtributo(index, (a) => {
+        const next = { ...a, ...cambios } as AtributoProducto
+        if (tieneOpciones(next) && cambios.permite_personalizado === false) {
+          delete next.permite_personalizado
+          delete next.placeholder
+        }
+        return next
+      }),
     [modificarAtributo],
   )
 

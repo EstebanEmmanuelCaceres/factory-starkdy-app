@@ -62,7 +62,12 @@ class ProductoController extends Controller
             ], 422);
         }
 
-        $producto = Producto::create($validator->validated());
+        $validated = $validator->validated();
+        if (array_key_exists('atributos', $validated)) {
+            $validated['atributos'] = AtributosProducto::normalizar($validated['atributos']);
+        }
+
+        $producto = Producto::create($validated);
 
         return response()->json([
             'status' => 'success',
@@ -122,7 +127,12 @@ class ProductoController extends Controller
             ], 422);
         }
 
-        $producto->update($validator->validated());
+        $validated = $validator->validated();
+        if (array_key_exists('atributos', $validated)) {
+            $validated['atributos'] = AtributosProducto::normalizar($validated['atributos']);
+        }
+
+        $producto->update($validated);
 
         return response()->json([
             'status' => 'success',

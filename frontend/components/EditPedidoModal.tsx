@@ -9,7 +9,7 @@ import { fetchProducts, productMatchesQuery, type Product } from '@/lib/products
 import { type User } from '@/lib/auth'
 import type { ValoresAtributos } from '@/lib/entities/atributos'
 import { AtributosLineaFields } from '@/components/PedidoAtributos/AtributosLineaFields'
-import { claveLinea, normalizarValores, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
+import { atributosPersonalizadosVacios, claveLinea, normalizarValores, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
 
 // Línea del pedido en edición: un producto puede repetirse con distintos atributos
 interface LineaEdicion {
@@ -45,6 +45,7 @@ export default function EditPedidoModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [showCustomValidation, setShowCustomValidation] = useState(false)
 
   // Form State
   const [formData, setFormData] = useState({
@@ -108,6 +109,7 @@ export default function EditPedidoModal({
 
     setError('')
     setSuccess('')
+    setShowCustomValidation(false)
     setLoading(true)
 
     const initFormData = async () => {
@@ -163,15 +165,17 @@ export default function EditPedidoModal({
     pedidoProductos.find((p) => p.id === productId) ??
     pedido?.productos?.find((p) => p.id === productId)
 
-  // Líneas repetidas: mismo producto con los mismos atributos (no se pueden guardar así)
+  // Líneas repetidas: mismo producto con los mismos atributos (no se pueden guardar así).
+  // Se omiten las líneas con atributos personalizados aún vacíos para no colisionar con la opción por defecto.
   const lineasRepetidas = useMemo(() => {
     const vistas = new Map<string, number>()
-    for (const l of lineas) {
+    const completas = lineas.filter((l) => atributosPersonalizadosVacios(getProduct(l.productId), l.atributos).length === 0)
+    for (const l of completas) {
       const key = claveLinea(l.productId, normalizarValores(getProduct(l.productId), l.atributos))
       vistas.set(key, (vistas.get(key) ?? 0) + 1)
     }
     return new Set(
-      lineas
+      completas
         .filter((l) => (vistas.get(claveLinea(l.productId, normalizarValores(getProduct(l.productId), l.atributos))) ?? 0) > 1)
         .map((l) => l.uid)
     )
@@ -211,6 +215,15 @@ export default function EditPedidoModal({
     }
 
     const precioNum = parseFloat(formData.precio)
+
+    const hayPersonalizadosVacios = lineas.some(
+      (l) => atributosPersonalizadosVacios(getProduct(l.productId), l.atributos).length > 0
+    )
+    if (hayPersonalizadosVacios) {
+      setShowCustomValidation(true)
+      setError('Hay atributos con valor personalizado vacío. Completá el valor o elegí una opción estándar.')
+      return
+    }
 
     if (lineasRepetidas.size > 0) {
       setError('Hay productos repetidos con los mismos atributos. Cambiá algún atributo o dejá una sola línea con la cantidad total.')
@@ -583,6 +596,7 @@ export default function EditPedidoModal({
                           compact
                           product={product}
                           value={linea.atributos}
+                          showValidationErrors={showCustomValidation}
                           onChange={(atributos) => handleCambiarLinea(linea.uid, { atributos })}
                         />
                       )}

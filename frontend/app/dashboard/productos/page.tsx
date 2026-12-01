@@ -148,6 +148,9 @@ export default function ProductosPage() {
 
   const handleAtributosSaved = (updated: Product) => {
     setProducts((prev) => prev.map((p) => (p.id === updated.id ? { ...p, atributos: updated.atributos } : p)))
+    setSelectedProductForAtributos((prev) =>
+      prev && prev.id === updated.id ? { ...prev, atributos: updated.atributos } : prev
+    )
     showNotification('Atributos guardados correctamente')
   }
 

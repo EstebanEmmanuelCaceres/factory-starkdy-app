@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Producto;
 use App\Models\ProductoVariante;
+use App\Rules\AtributosProducto;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -12,7 +13,8 @@ use Illuminate\Support\Str;
  * como desde el archivo CSV exportado de Tiendanube).
  *
  * - Genera productos.atributos (tipo 'opciones') compatible con App\Rules\AtributosProducto y PedidoLineasService.
- * - Conserva los atributos internos que no son de opciones (por ej. 'texto') agregados manualmente en la fábrica.
+ * - Conserva los atributos internos que no son de opciones (por ej. 'texto') agregados manualmente en la fábrica,
+ *   así como la configuración de valor personalizado (permite_personalizado y placeholder) de atributos existentes.
  * - Guarda cada combinación exacta con su precio, SKU, stock y tiendanube_variant_id en producto_variantes.
  * - Asigna las etapas por defecto (diseño → produccion → finalizado) a todo producto nuevo.
  */
@@ -208,9 +210,47 @@ class TiendanubeProductImporter
 
             [$atributosOpciones, $variantesNormalizadas] = $this->construirAtributosYVariantes($data['variantes']);
 
-            // Preservar atributos internos no-opciones (ej. campos 'texto' agregados en la fábrica)
+            // Preservar configuración de fábrica en atributos existentes con la misma clave
+            // (permite_personalizado, placeholder y prefijo_etiqueta) y atributos internos no-opciones
             $atributosInternos = [];
             if ($producto && is_array($producto->atributos)) {
+                $existentesPorClave = [];
+                foreach ($producto->atributos as $attr) {
+                    $clave = $attr['clave'] ?? null;
+                    if (is_string($clave) && $clave !== '') {
+                        $existentesPorClave[$clave] = $attr;
+                    }
+                }
+
+                foreach ($atributosOpciones as &$attrOpcion) {
+                    $existente = $existentesPorClave[$attrOpcion['clave']] ?? null;
+                    if (!$existente) {
+                        continue;
+                    }
+
+                    if (is_string($existente['prefijo_etiqueta'] ?? null)) {
+                        $prefijo = mb_substr(trim($existente['prefijo_etiqueta']), 0, 50);
+                        if ($prefijo !== '') {
+                            $attrOpcion['prefijo_etiqueta'] = $prefijo;
+                        }
+                    }
+
+                    $permitePersonalizado = ($existente['permite_personalizado'] ?? false) === true
+                        || ($existente['tipo'] ?? null) === 'texto';
+
+                    if ($permitePersonalizado) {
+                        $attrOpcion['permite_personalizado'] = true;
+
+                        if (is_string($existente['placeholder'] ?? null)) {
+                            $placeholder = mb_substr(trim($existente['placeholder']), 0, AtributosProducto::MAX_PLACEHOLDER);
+                            if ($placeholder !== '') {
+                                $attrOpcion['placeholder'] = $placeholder;
+                            }
+                        }
+                    }
+                }
+                unset($attrOpcion);
+
                 $clavesTn = array_column($atributosOpciones, 'clave');
                 foreach ($producto->atributos as $attr) {
                     $tipo = $attr['tipo'] ?? null;

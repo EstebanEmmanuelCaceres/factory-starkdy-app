@@ -3,8 +3,16 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useForm } from 'react-hook-form'
 import type { Product } from '@/lib/products'
-import { AtributosLineaFields } from '@/components/PedidoAtributos/AtributosLineaFields'
-import { atributosDelPedido, buscarVariante, normalizarValores, precioDeVariante, valoresPorDefecto } from '@/components/PedidoAtributos/helpers'
+import { AtributosLineaFields, type AtributoChangeMeta } from '@/components/PedidoAtributos/AtributosLineaFields'
+import {
+    atributosDelPedido,
+    atributosPersonalizadosVacios,
+    buscarVariante,
+    normalizarValores,
+    precioDeVariante,
+    tieneValorPersonalizado,
+    valoresPorDefecto,
+} from '@/components/PedidoAtributos/helpers'
 import { OrderLine, getDefaultLine } from './Types'
 
 interface ProductDrawerProps {
@@ -18,6 +26,7 @@ const label = 'text-[11px] font-bold uppercase tracking-[.08em] text-[#a8b3c8]'
 
 export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductDrawerProps) => {
     const [isVisible, setIsVisible] = useState(false)
+    const [showCustomValidation, setShowCustomValidation] = useState(false)
     const isClosingRef = useRef(false)
     const isEditing = Boolean(initialLine)
 
@@ -71,6 +80,9 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
         ? (precioVarianteActual != null && precioVarianteActual > 0 ? precioVarianteActual : null)
         : (product.precio != null && product.precio > 0 ? product.precio : null)
     const combinacionSinPrecio = tieneVariantes && (varianteActual == null || precioVarianteActual == null || precioVarianteActual <= 0)
+    const personalizadosVacios = atributosPersonalizadosVacios(product, attributes)
+    const usaValorPersonalizado = tieneValorPersonalizado(product, attributes)
+    const mostrarHintPersonalizado = tieneVariantes && varianteActual == null && usaValorPersonalizado
     const headerImgUrl = product.imagen_principal?.url || product.imagenes?.[0]?.url
 
     const setQuantity = (n: number) => {
@@ -81,12 +93,28 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
         }
     }
 
-    const handleAttributesChange = (valores: Record<string, string>) => {
+    const handleAttributesChange = (valores: Record<string, string>, meta?: AtributoChangeMeta) => {
         setValue('attributes', valores, { shouldDirty: true })
+        if (showCustomValidation && atributosPersonalizadosVacios(product, valores).length === 0) {
+            setShowCustomValidation(false)
+        }
+        if (meta?.source === 'text') return
         if (tieneVariantes) {
+            const prevVariante = buscarVariante(product, attributes)
             const siguienteVariante = buscarVariante(product, valores)
             const p = precioDeVariante(siguienteVariante)
             const qty = Number.isFinite(quantity) && quantity >= 1 ? quantity : 1
+
+            if (meta?.source === 'custom') {
+                if (prevVariante != null && siguienteVariante == null && !manualPriceRef.current) {
+                    setValue('totalPrice', null, { shouldDirty: true })
+                }
+                return
+            }
+
+            if (siguienteVariante == null && tieneValorPersonalizado(product, valores) && manualPriceRef.current) {
+                return
+            }
             manualPriceRef.current = false
             setValue('totalPrice', p != null && p > 0 ? p * qty : null, { shouldDirty: true })
         }
@@ -136,6 +164,10 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
     }, [])
 
     const submitLine = handleSubmit((line) => {
+        if (atributosPersonalizadosVacios(product, line.attributes).length > 0) {
+            setShowCustomValidation(true)
+            return
+        }
         const qty = Number.isFinite(line.quantity) && line.quantity >= 1 ? line.quantity : 1
         const lineTotal = line.totalPrice != null && !Number.isNaN(line.totalPrice) ? line.totalPrice : null
         const unitPrice = lineTotal != null && qty > 0 ? lineTotal / qty : null
@@ -243,12 +275,21 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
                                 product={product}
                                 value={attributes}
                                 onChange={handleAttributesChange}
+                                showValidationErrors={showCustomValidation}
                             />
-                            {combinacionSinPrecio && (
+                            {showCustomValidation && personalizadosVacios.length > 0 ? (
+                                <p className="mt-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200" role="alert">
+                                    Completá el valor personalizado de {personalizadosVacios.map((a) => a.etiqueta).join(', ')} o elegí una opción estándar para continuar.
+                                </p>
+                            ) : mostrarHintPersonalizado ? (
+                                <p className="mt-2.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-slate-200">
+                                    Valor personalizado — ingresá el precio acordado manualmente abajo.
+                                </p>
+                            ) : combinacionSinPrecio ? (
                                 <p className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                                     Esta combinación figura sin precio en catálogo ($0). Podés cargar el valor acordado manualmente abajo.
                                 </p>
-                            )}
+                            ) : null}
                         </section>
                     )}
                     {/* Notas / Observaciones opcionales del producto */}

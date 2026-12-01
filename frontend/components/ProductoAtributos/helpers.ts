@@ -106,12 +106,21 @@ export const limpiarAtributos = (atributos: AtributoProducto[]): AtributoProduct
       }
       case 'opciones': {
         const prefijo = atributo.prefijo_etiqueta?.trim()
+        const permitePersonalizado = Boolean(atributo.permite_personalizado)
+        const placeholder = permitePersonalizado ? atributo.placeholder?.trim() : undefined
         const opciones = atributo.opciones.map((opcion) => ({
           valor: opcion.valor.trim(),
           recargo: opcion.recargo || 0,
           ...(opcion.por_defecto ? { por_defecto: true } : {}),
         }))
-        return { ...base, tipo: 'opciones', ...(prefijo ? { prefijo_etiqueta: prefijo } : {}), opciones }
+        return {
+          ...base,
+          tipo: 'opciones',
+          ...(prefijo ? { prefijo_etiqueta: prefijo } : {}),
+          ...(permitePersonalizado ? { permite_personalizado: true } : {}),
+          ...(placeholder ? { placeholder } : {}),
+          opciones,
+        }
       }
     }
   })

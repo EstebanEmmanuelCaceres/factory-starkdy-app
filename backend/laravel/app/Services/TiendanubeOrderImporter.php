@@ -297,6 +297,8 @@ class TiendanubeOrderImporter
             $opcion = collect($def['opciones'] ?? [])->first(fn ($o) => mb_strtolower(trim((string) ($o['valor'] ?? ''))) === $norm);
             if ($opcion) {
                 $resultado[$def['clave']] = $opcion['valor'];
+            } elseif (($def['permite_personalizado'] ?? false) === true) {
+                $resultado[$def['clave']] = mb_substr(trim($raw), 0, 1000);
             }
         }
 
