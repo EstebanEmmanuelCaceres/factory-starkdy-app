@@ -13,3 +13,10 @@ Schedule::command('tiendanube:sincronizar')
     ->everyThirtyMinutes()
     ->withoutOverlapping(10)
     ->when(fn () => config('services.tiendanube.store_id') && config('services.tiendanube.access_token'));
+
+// Respaldo de catálogo de productos de Tiendanube cada hora (sin --reemplazar para no dar de baja productos manuales)
+Schedule::command('tiendanube:sincronizar-productos')
+    ->hourly()
+    ->withoutOverlapping(15)
+    ->runInBackground()
+    ->when(fn () => config('services.tiendanube.store_id') && config('services.tiendanube.access_token'));

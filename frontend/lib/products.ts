@@ -23,11 +23,23 @@ export interface Product {
   descripcion: string | null
   created_at: string
   updated_at: string
+  deleted_at?: string | null
   imagenes?: ProductImage[]
   imagen_principal?: ProductImage | null
   precio: number | null
   atributos: AtributoProducto[]
   variantes?: ProductVariant[]
+}
+
+export function productMatchesQuery(
+  product: Pick<Product, 'nombre' | 'sku' | 'variantes'>,
+  query: string
+): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  if ((product.nombre || '').toLowerCase().includes(q)) return true
+  if ((product.sku || '').toLowerCase().includes(q)) return true
+  return (product.variantes || []).some((v) => (v.sku || '').toLowerCase().includes(q))
 }
 
 export interface CreateProductInput {
@@ -44,7 +56,7 @@ export interface UpdateProductInput {
   atributos?: AtributoProducto[]
 }
 
-export async function fetchProducts(filters?: { nombre?: string }): Promise<Product[]> {
+export async function fetchProducts(filters?: { nombre?: string; sku?: string; search?: string }): Promise<Product[]> {
   const { data } = await api.get<{ status: string; data: Product[] }>('/productos', { params: filters })
   return data.data
 }

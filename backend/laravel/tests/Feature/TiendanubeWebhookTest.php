@@ -345,4 +345,27 @@ class TiendanubeWebhookTest extends TestCase
         $this->assertCount(1, $pedido->productos);
         $this->assertGreaterThan(0, $pedido->tareas()->count());
     }
+
+    public function test_webhook_producto_404_da_de_baja_logica_y_responde_200(): void
+    {
+        $producto = Producto::create([
+            'nombre' => 'Producto Eliminado en TN',
+            'tiendanube_product_id' => '888',
+            'tiendanube_handle' => 'producto-eliminado-tn',
+            'precio' => 5000,
+        ]);
+
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake([
+            'api.tiendanube.com/v1/' . self::STORE_ID . '/products/888' => Http::response(['code' => 404, 'message' => 'Not Found'], 404),
+            'api.tiendanube.com/v1/' . self::STORE_ID . '/products/889' => Http::response(['code' => 404, 'message' => 'Not Found'], 404),
+        ]);
+
+        // product/updated sobre producto borrado en TN → baja lógica y HTTP 200 (evita loop de reintentos 500)
+        $this->webhook('product/updated', 888)->assertOk()->assertJsonPath('status', 'ok');
+        $this->assertSoftDeleted('productos', ['id' => $producto->id]);
+
+        // product/created sobre producto inexistente en TN → HTTP 200 sin error
+        $this->webhook('product/created', 889)->assertOk()->assertJsonPath('status', 'ok');
+    }
 }

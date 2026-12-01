@@ -23,23 +23,41 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
 
     const defaultAttrs = valoresPorDefecto(product)
     const tieneAtributoCantidad = (product.atributos ?? []).some((a) => a.tipo === 'opciones' && a.clave === 'cantidad')
+    const tieneVariantes = (product.variantes?.length ?? 0) > 0
     const defaultVariante = buscarVariante(product, defaultAttrs)
     const defaultPrecioVariante = precioDeVariante(defaultVariante)
     const defaultQty = tieneAtributoCantidad ? 1 : 10
-    const defaultUnitPrice = defaultPrecioVariante != null && defaultPrecioVariante > 0 ? defaultPrecioVariante : product.precio
+    const defaultUnitPrice = tieneVariantes
+        ? (defaultPrecioVariante != null && defaultPrecioVariante > 0 ? defaultPrecioVariante : null)
+        : (product.precio != null && product.precio > 0 ? product.precio : null)
+
+    const initialTotalPrice = initialLine
+        ? (initialLine.totalPrice ?? (initialLine.unitPriceOverride != null ? initialLine.unitPriceOverride * initialLine.quantity : null))
+        : (defaultUnitPrice != null ? defaultUnitPrice * defaultQty : null)
+    const initialCatalogPrice = (() => {
+        if (!initialLine) return defaultUnitPrice
+        if (!tieneVariantes) return product.precio != null && product.precio > 0 ? product.precio : null
+        const p = precioDeVariante(buscarVariante(product, initialLine.attributes))
+        return p != null && p > 0 ? p : null
+    })()
+    const manualPriceRef = useRef(
+        Boolean(
+            initialLine &&
+            initialTotalPrice != null &&
+            (initialCatalogPrice == null || Math.abs(initialTotalPrice - initialCatalogPrice * initialLine.quantity) > 0.01)
+        )
+    )
 
     // Borrador local de la línea: recién se suma o actualiza al confirmar
     const { register, handleSubmit, setValue, watch } = useForm<OrderLine>({
         defaultValues: initialLine
             ? {
                 ...initialLine,
-                totalPrice: initialLine.totalPrice ?? (initialLine.unitPriceOverride != null ? initialLine.unitPriceOverride * initialLine.quantity : null)
+                totalPrice: initialTotalPrice
             }
             : {
                 ...getDefaultLine(product.id, defaultUnitPrice, defaultQty),
-                totalPrice: defaultVariante
-                    ? (defaultPrecioVariante != null && defaultPrecioVariante > 0 ? defaultPrecioVariante * defaultQty : null)
-                    : (product.precio != null ? product.precio * defaultQty : null),
+                totalPrice: initialTotalPrice,
                 attributes: defaultAttrs
             },
     })
@@ -49,24 +67,27 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
     const tieneAtributos = atributosDelPedido(product).length > 0
     const varianteActual = buscarVariante(product, attributes)
     const precioVarianteActual = precioDeVariante(varianteActual)
-    const combinacionSinPrecio = varianteActual != null && (precioVarianteActual == null || precioVarianteActual <= 0)
+    const catalogUnitPrice = tieneVariantes
+        ? (precioVarianteActual != null && precioVarianteActual > 0 ? precioVarianteActual : null)
+        : (product.precio != null && product.precio > 0 ? product.precio : null)
+    const combinacionSinPrecio = tieneVariantes && (varianteActual == null || precioVarianteActual == null || precioVarianteActual <= 0)
+    const headerImgUrl = product.imagen_principal?.url || product.imagenes?.[0]?.url
 
     const setQuantity = (n: number) => {
-        const nextQty = Math.max(1, n)
+        const nextQty = Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 1
         setValue('quantity', nextQty, { shouldDirty: true })
-        if (precioVarianteActual != null && precioVarianteActual > 0) {
-            setValue('totalPrice', precioVarianteActual * nextQty, { shouldDirty: true })
-        } else if (product.precio != null && totalPrice == null) {
-            setValue('totalPrice', product.precio * nextQty, { shouldDirty: true })
+        if (!manualPriceRef.current && catalogUnitPrice != null) {
+            setValue('totalPrice', catalogUnitPrice * nextQty, { shouldDirty: true })
         }
     }
 
     const handleAttributesChange = (valores: Record<string, string>) => {
         setValue('attributes', valores, { shouldDirty: true })
-        const siguienteVariante = buscarVariante(product, valores)
-        if (siguienteVariante) {
+        if (tieneVariantes) {
+            const siguienteVariante = buscarVariante(product, valores)
             const p = precioDeVariante(siguienteVariante)
-            const qty = quantity || 1
+            const qty = Number.isFinite(quantity) && quantity >= 1 ? quantity : 1
+            manualPriceRef.current = false
             setValue('totalPrice', p != null && p > 0 ? p * qty : null, { shouldDirty: true })
         }
     }
@@ -115,11 +136,12 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
     }, [])
 
     const submitLine = handleSubmit((line) => {
-        const qty = line.quantity || 1
-        const lineTotal = line.totalPrice != null ? line.totalPrice : (line.unitPriceOverride != null ? line.unitPriceOverride * qty : null)
+        const qty = Number.isFinite(line.quantity) && line.quantity >= 1 ? line.quantity : 1
+        const lineTotal = line.totalPrice != null && !Number.isNaN(line.totalPrice) ? line.totalPrice : null
         const unitPrice = lineTotal != null && qty > 0 ? lineTotal / qty : null
         onAdd({
             ...line,
+            quantity: qty,
             totalPrice: lineTotal,
             unitPriceOverride: unitPrice,
             attributes: normalizarValores(product, line.attributes)
@@ -151,7 +173,7 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
                 <header className="grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-3.5 border-b border-[#1b263d] py-4 pl-4 pr-3 sm:grid-cols-[96px_minmax(0,1fr)_auto]">
                     <span className="block aspect-[4/3] overflow-hidden rounded-[10px] bg-[#152139]">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {product.imagen_principal?.url && <img src={product.imagen_principal.url} alt="" className="size-full object-cover" />}
+                        {headerImgUrl && <img src={headerImgUrl} alt="" className="size-full object-cover" />}
                     </span>
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -186,14 +208,24 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
                         </div>
                         <div className="flex flex-wrap items-center gap-2.5">
                             <div className="inline-flex items-center overflow-hidden rounded-[10px] border border-[#2a3a59] bg-[#08101d]">
-                                <button type="button" onClick={() => setQuantity(quantity - 1)} className="grid size-[42px] place-items-center text-[#a8b3c8] hover:bg-[#152139]">−</button>
+                                <button type="button" onClick={() => setQuantity((Number(quantity) || 1) - 1)} className="grid size-[42px] place-items-center text-[#a8b3c8] hover:bg-[#152139]">−</button>
                                 <input
                                     type="number"
                                     min={1}
                                     className="h-[42px] w-16 bg-transparent text-center text-base font-bold text-[#e7ecf5] outline-none [appearance:textfield]"
-                                    {...register('quantity', { valueAsNumber: true, min: 1, required: true })}
+                                    {...register('quantity', {
+                                        valueAsNumber: true,
+                                        min: 1,
+                                        required: true,
+                                        onChange: (e) => {
+                                            const parsed = Number(e.target.value)
+                                            if (!manualPriceRef.current && catalogUnitPrice != null && Number.isFinite(parsed) && parsed >= 1) {
+                                                setValue('totalPrice', catalogUnitPrice * Math.floor(parsed), { shouldDirty: true })
+                                            }
+                                        },
+                                    })}
                                 />
-                                <button type="button" onClick={() => setQuantity(quantity + 1)} className="grid size-[42px] place-items-center text-[#a8b3c8] hover:bg-[#152139]">+</button>
+                                <button type="button" onClick={() => setQuantity((Number(quantity) || 0) + 1)} className="grid size-[42px] place-items-center text-[#a8b3c8] hover:bg-[#152139]">+</button>
                             </div>
                             {[10, 25, 50, 100].map((n) => (
                                 <button key={n} type="button" onClick={() => setQuantity(n)} className="h-11 min-w-12 rounded-[10px] border border-[#2a3a59] text-[13px] font-semibold text-[#a8b3c8] hover:text-[#e7ecf5]">
@@ -249,7 +281,12 @@ export const ProductDrawer = ({ product, initialLine, onAdd, onClose }: ProductD
                                     min={0}
                                     step="0.01"
                                     placeholder="0.00"
-                                    {...register('totalPrice', { setValueAs: (v) => (v === '' || v == null ? null : Number(v)) })}
+                                    {...register('totalPrice', {
+                                        setValueAs: (v) => (v === '' || v == null ? null : Number(v)),
+                                        onChange: () => {
+                                            manualPriceRef.current = true
+                                        },
+                                    })}
                                     className="h-11 w-full rounded-[10px] border border-[#2a3a59] bg-[#08101d] pl-[30px] pr-3.5 text-base font-bold text-[#e7ecf5] outline-none focus:border-[#2563eb] [appearance:textfield]"
                                 />
                             </div>

@@ -21,10 +21,11 @@ class EtapaProductoController extends Controller
 
     /**
      * Listar las etapas configuradas para un producto.
+     * Incluye productos con soft delete para no romper la consulta desde pedidos históricos o en curso.
      */
     public function index($productId): JsonResponse
     {
-        $producto = Producto::find($productId);
+        $producto = Producto::withTrashed()->find($productId);
 
         if (!$producto) {
             return response()->json([

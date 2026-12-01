@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { Modal } from './Modal/Modal'
 import { useModal } from './Modal/context/ModalContext'
 import { fetchClientes, type Cliente } from '@/lib/clientes'
-import { fetchProducts, type Product } from '@/lib/products'
+import { fetchProducts, productMatchesQuery, type Product } from '@/lib/products'
 import { createPedido, type CreatePedidoInput, type Pedido } from '@/lib/pedidos'
 import { WizardStepper, type WizardStep } from './WizardStep'
 import { OrderBar } from './order-cart/OrderBar'
@@ -372,7 +372,7 @@ export const CreatePedidoModal = ({
   const footer = getFooter()
 
   const filteredProducts = productosList.filter((p) =>
-    p.nombre.toLowerCase().includes(productSearchQuery.trim().toLowerCase())
+    productMatchesQuery(p, productSearchQuery)
   )
   const getProductName = (productId: number) =>
     productosList.find((p) => p.id === productId)?.nombre ?? `Producto #${productId}`
@@ -915,10 +915,12 @@ export const CreatePedidoModal = ({
             <div className="w-full flex-none block lg:flex-1 lg:min-h-0 lg:grid grid-cols-[minmax(0,1fr)_420px] grid-rows-[minmax(0,1fr)]">
               <section id="products" className='w-full sm:px-6 pb-7 lg:overflow-auto scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-slate-900 relative'>
                 <div className="flex items-center gap-2 w-full sticky pt-5 pb-[14px] -top-6 lg:top-0 z-20 bg-slate-900">
-                  <input type="text" value={productSearchQuery} onChange={(e) => setProductSearchQuery(e.target.value)} className='w-full h-[44px] rounded-[10px] border border-[#2a3a59] bg-[#08101d] text-[#e7ecf5] font-[inherit] text-[14px] outline-none transition-[border-color,box-shadow] duration-150 [color-scheme:dark] min-h-11 resize-y py-[11px] px-[14px] leading-[1.45]' placeholder="Buscar un producto..." />
+                  <input type="text" value={productSearchQuery} onChange={(e) => setProductSearchQuery(e.target.value)} className='w-full h-[44px] rounded-[10px] border border-[#2a3a59] bg-[#08101d] text-[#e7ecf5] font-[inherit] text-[14px] outline-none transition-[border-color,box-shadow] duration-150 [color-scheme:dark] min-h-11 resize-y py-[11px] px-[14px] leading-[1.45]' placeholder="Buscar un producto por nombre o SKU..." />
                 </div>
                 <div className='grid grid-cols-[repeat(auto-fill,minmax(212px,1fr))] gap-[14px]'>
-                  {filteredProducts.map((product) => (
+                  {filteredProducts.map((product) => {
+                    const cardImgUrl = product.imagen_principal?.url || product.imagenes?.[0]?.url
+                    return (
                     <div
                       key={product.id}
                       onClick={() => {
@@ -928,15 +930,19 @@ export const CreatePedidoModal = ({
                       className='group flex flex-col overflow-hidden rounded-[14px] border border-[#1b263d] bg-[#0f192b] text-left text-[#e7ecf5] transition duration-150 hover:-translate-y-0.5 hover:border-[#3b4f7a] hover:shadow-[0_12px_28px_rgba(0,0,0,0.35)] cursor-pointer'
                     >
                       {/* Imagen */}
-                      {product.imagen_principal?.url && (
+                      {cardImgUrl && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={product.imagen_principal.url} alt="" className="aspect-[4/3] w-full object-cover" />
+                        <img src={cardImgUrl} alt="" className="aspect-[4/3] w-full object-cover" />
                       )}
                       {/* Contenido */}
                       <div className="flex flex-1 flex-col px-3.5 pb-3.5 pt-3">
                         <p className="text-[15px] font-semibold text-[#e7ecf5]">{product.nombre}</p>
                         <div className="flex items-center justify-between mt-auto pt-2.5">
-                          <p className='text-[12px] text-[#a8b3c8]'>desde ${product.precio}</p>
+                          <p className='text-[12px] text-[#a8b3c8]'>
+                            {product.precio != null && Number(product.precio) > 0
+                              ? `desde $${Number(product.precio).toLocaleString('es-AR')}`
+                              : 'Precio a definir'}
+                          </p>
                           <button
                             type="button"
                             aria-label={`Agregar ${product.nombre}`}
@@ -949,7 +955,7 @@ export const CreatePedidoModal = ({
                         </div>
                       </div>
                     </div>
-                  ))}
+                  )})}
                 </div>
               </section>
               {/* Panel derecho: Productos del pedido */}

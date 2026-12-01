@@ -24,14 +24,34 @@ class TiendanubeImportarCsv extends Command
             return self::FAILURE;
         }
 
-        $handle = fopen($ruta, 'rb');
-        if ($handle === false) {
+        $raw = file_get_contents($ruta);
+        if ($raw === false) {
             $this->error("No se pudo abrir el archivo: {$ruta}");
 
             return self::FAILURE;
         }
 
-        // Detectar delimitador (; en exportaciones estándar de Tiendanube) y limpiar BOM UTF-8
+        // Quitar BOM UTF-8 si existe y normalizar archivos ISO-8859-1 / Windows-1252 a UTF-8
+        $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw;
+        if ($raw === '') {
+            $this->error('El archivo CSV está vacío.');
+
+            return self::FAILURE;
+        }
+        if (!mb_check_encoding($raw, 'UTF-8')) {
+            $raw = mb_convert_encoding($raw, 'UTF-8', 'Windows-1252');
+        }
+
+        $handle = fopen('php://temp', 'r+b');
+        if ($handle === false) {
+            $this->error("No se pudo abrir el archivo: {$ruta}");
+
+            return self::FAILURE;
+        }
+        fwrite($handle, $raw);
+        rewind($handle);
+
+        // Detectar delimitador (; en exportaciones estándar de Tiendanube)
         $primeraLinea = fgets($handle);
         if ($primeraLinea === false) {
             fclose($handle);
@@ -39,7 +59,6 @@ class TiendanubeImportarCsv extends Command
 
             return self::FAILURE;
         }
-        $primeraLinea = preg_replace('/^\xEF\xBB\xBF/', '', $primeraLinea) ?? $primeraLinea;
         $delimitador = substr_count($primeraLinea, ';') >= substr_count($primeraLinea, ',') ? ';' : ',';
 
         rewind($handle);
@@ -50,7 +69,6 @@ class TiendanubeImportarCsv extends Command
 
             return self::FAILURE;
         }
-        $cabeceras[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $cabeceras[0]) ?? (string) $cabeceras[0];
         $cabeceras = array_map(fn ($c) => trim((string) $c), $cabeceras);
 
         if (!in_array('Identificador de URL', $cabeceras, true)) {
@@ -95,7 +113,11 @@ class TiendanubeImportarCsv extends Command
 
         $bajas = 0;
         if ($this->option('reemplazar')) {
-            $bajas = Producto::whereNotIn('id', $importadosIds)->delete();
+            if (!empty($importadosIds)) {
+                $bajas = Producto::whereNotIn('id', $importadosIds)->delete();
+            } else {
+                $this->warn('No se importó ningún producto; se omitió --reemplazar para evitar dar de baja todo el catálogo.');
+            }
         }
 
         $this->info(sprintf(

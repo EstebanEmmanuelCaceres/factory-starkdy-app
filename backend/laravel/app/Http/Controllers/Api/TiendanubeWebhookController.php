@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\TiendanubeClient;
 use App\Services\TiendanubeOrderImporter;
 use App\Services\TiendanubeProductImporter;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -56,7 +57,21 @@ class TiendanubeWebhookController extends Controller
             } elseif ($evento === 'product/deleted') {
                 $productImporter->eliminarPorTiendanubeId((string) $entidadId);
             } else {
-                $productImporter->importarDesdeApi($client->producto((string) $entidadId));
+                try {
+                    $productImporter->importarDesdeApi($client->producto((string) $entidadId));
+                } catch (RequestException $e) {
+                    if ($e->response?->status() === 404) {
+                        $productImporter->eliminarPorTiendanubeId((string) $entidadId);
+                        Log::info('Tiendanube webhook: producto no encontrado en API (404), dado de baja lógica si existía', [
+                            'event' => $evento,
+                            'id' => (string) $entidadId,
+                        ]);
+
+                        return response()->json(['status' => 'ok']);
+                    }
+
+                    throw $e;
+                }
             }
 
             return response()->json(['status' => 'ok']);

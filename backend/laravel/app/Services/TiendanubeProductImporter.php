@@ -198,11 +198,13 @@ class TiendanubeProductImporter
     {
         return DB::transaction(function () use ($data) {
             $producto = $this->buscarExistente($data['tiendanube_product_id'], $data['tiendanube_handle']);
-            $esNuevo = !$producto;
-
-            if ($producto && $producto->trashed()) {
-                $producto->restore();
+            if ($producto) {
+                $producto = Producto::withTrashed()
+                    ->whereKey($producto->id)
+                    ->lockForUpdate()
+                    ->first();
             }
+            $esNuevo = !$producto;
 
             [$atributosOpciones, $variantesNormalizadas] = $this->construirAtributosYVariantes($data['variantes']);
 
@@ -222,12 +224,21 @@ class TiendanubeProductImporter
             $atributosFinales = array_merge($atributosOpciones, $atributosInternos);
             $precioBase = $this->calcularPrecioBase($variantesNormalizadas);
 
-            // Si el producto tiene 1 sola variante con SKU y el producto no tiene SKU propio, copiarlo
+            // Evitar colisión de SKU con otro producto activo (ej. al restaurar un producto tras soft-delete)
             $skuProducto = $producto?->sku;
+            if ($skuProducto !== null && $skuProducto !== '') {
+                $skuEnUso = Producto::where('sku', $skuProducto)
+                    ->when($producto, fn ($q) => $q->where('id', '!=', $producto->id))
+                    ->exists();
+                if ($skuEnUso) {
+                    $skuProducto = null;
+                }
+            }
+
+            // Si el producto tiene 1 sola variante con SKU y el producto no tiene SKU propio, copiarlo
             if (count($variantesNormalizadas) === 1 && !empty($variantesNormalizadas[0]['sku'])) {
                 $skuCandidato = $variantesNormalizadas[0]['sku'];
-                $enUso = Producto::withTrashed()
-                    ->where('sku', $skuCandidato)
+                $enUso = Producto::where('sku', $skuCandidato)
                     ->when($producto, fn ($q) => $q->where('id', '!=', $producto->id))
                     ->exists();
                 if (!$enUso) {
@@ -254,7 +265,12 @@ class TiendanubeProductImporter
                 $producto = Producto::create($campos);
                 $producto->asignarEtapasPorDefecto();
             } else {
-                $producto->update($campos);
+                // Actualizar campos y limpiar deleted_at en la misma sentencia para evitar colisiones con índices únicos parciales
+                $producto->fill($campos);
+                if ($producto->trashed()) {
+                    $producto->{$producto->getDeletedAtColumn()} = null;
+                }
+                $producto->save();
             }
 
             // Reemplazar variantes del producto de forma limpia
@@ -280,14 +296,33 @@ class TiendanubeProductImporter
     private function buscarExistente(?string $tnId, ?string $handle): ?Producto
     {
         if ($tnId !== null && $tnId !== '') {
-            $porId = Producto::withTrashed()->where('tiendanube_product_id', $tnId)->first();
+            $porId = Producto::where('tiendanube_product_id', $tnId)->first()
+                ?? Producto::onlyTrashed()
+                    ->where('tiendanube_product_id', $tnId)
+                    ->orderByDesc('deleted_at')
+                    ->orderByDesc('id')
+                    ->first();
             if ($porId) {
                 return $porId;
             }
         }
 
         if ($handle !== null && $handle !== '') {
-            return Producto::withTrashed()->where('tiendanube_handle', $handle)->first();
+            $soloSinTnId = $tnId !== null && $tnId !== '';
+
+            $activo = Producto::where('tiendanube_handle', $handle)
+                ->when($soloSinTnId, fn ($q) => $q->whereNull('tiendanube_product_id'))
+                ->first();
+            if ($activo) {
+                return $activo;
+            }
+
+            return Producto::onlyTrashed()
+                ->where('tiendanube_handle', $handle)
+                ->when($soloSinTnId, fn ($q) => $q->whereNull('tiendanube_product_id'))
+                ->orderByDesc('deleted_at')
+                ->orderByDesc('id')
+                ->first();
         }
 
         return null;
