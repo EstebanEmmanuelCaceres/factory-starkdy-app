@@ -22,8 +22,8 @@ return [
     */
 
     'emisor' => [
-        'razon_social' => 'Modena Software & Co SRL',
-        'cuit' => '30-71700359-0',
+        'razon_social' => 'COMATE SRL',
+        'cuit' => '30716010690',
         'lugar' => 'Buenos Aires, Argentina',
         'web' => 'WWW.STARKDY.COM.AR',
     ],

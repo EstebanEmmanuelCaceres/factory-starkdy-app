@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import {
   fetchUnidadesVendidas,
   type ProductoUnidadesVendidas,
@@ -89,7 +90,7 @@ export default function UnidadesVendidasPanel() {
   const [data, setData] = useState<UnidadesVendidasResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [isCollapsed, setIsCollapsed] = useState(false)
+  const [isCollapsed, setIsCollapsed] = useState(true)
 
   // Misma escala de años que la tarjeta "Valor Total Pedidos"
   const yearsList = useMemo(
@@ -182,32 +183,51 @@ export default function UnidadesVendidasPanel() {
 
   return (
     <section className="bg-gradient-to-br from-blue-950/30 to-slate-900 border border-blue-500/20 rounded-2xl shadow-xl overflow-hidden">
-      {/* Cabecera con el estilo de "Valor Total Pedidos" */}
-      <div className="p-5 sm:p-6 border-b border-slate-800/80 space-y-4">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none shrink-0">
-              📦
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm sm:text-base font-extrabold text-white tracking-tight">
-                  Unidades Vendidas por Mes
-                </span>
-                <span className="bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-bold px-2.5 py-0.5 rounded-full font-mono">
-                  {loading
-                    ? '...'
-                    : `${(totalesVisibles?.total_unidades ?? 0).toLocaleString('es-AR')} unid.`}
-                </span>
-              </div>
-              <span className="block text-[11px] text-slate-400">
-                Cantidad de productos vendidos por mes (`pedido_productos`), total y variación % (mes anterior vs anterior a ese)
+      {/* Cabecera tipo dropdown */}
+      <button
+        type="button"
+        onClick={() => setIsCollapsed((prev) => !prev)}
+        aria-expanded={!isCollapsed}
+        className={`w-full text-left p-5 sm:p-6 flex items-center justify-between gap-4 hover:bg-slate-800/30 transition cursor-pointer ${
+          !isCollapsed ? 'border-b border-slate-800/80' : ''
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none shrink-0">
+            📦
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm sm:text-base font-extrabold text-white tracking-tight">
+                Unidades Vendidas por Mes
+              </span>
+              <span className="bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-bold px-2.5 py-0.5 rounded-full font-mono">
+                {loading
+                  ? '...'
+                  : `${(totalesVisibles?.total_unidades ?? 0).toLocaleString('es-AR')} unid.`}
               </span>
             </div>
+            <span className="block text-[11px] text-slate-400">
+              Cantidad de productos vendidos por mes, total y variación % (mes anterior vs anterior a ese)
+            </span>
           </div>
+        </div>
 
-          {/* Filtros de Rango de Meses y Año (mismo estilo que tarjeta "Valor Total Pedidos") */}
-          <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 text-slate-300 text-xs font-semibold px-3 py-1.5 rounded-xl shrink-0">
+          <span className="hidden sm:inline">{isCollapsed ? 'Desplegar' : 'Contraer'}</span>
+          <ChevronDown
+            className={`w-4 h-4 text-blue-400 transition-transform duration-200 ${
+              isCollapsed ? '' : 'rotate-180'
+            }`}
+          />
+        </span>
+      </button>
+
+      {/* Contenido desplegable: Filtros + Tabla */}
+      {!isCollapsed && (
+        <div>
+          {/* Barra de Filtros de Rango de Meses, Búsqueda y Año */}
+          <div className="px-5 py-3.5 sm:px-6 border-b border-slate-800/80 bg-slate-950/30 flex flex-wrap items-center justify-between gap-2">
             {/* Buscador rápido de producto */}
             <div className="relative">
               <input
@@ -215,7 +235,7 @@ export default function UnidadesVendidasPanel() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="🔍 Filtrar producto..."
-                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none transition w-40 sm:w-44"
+                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none transition w-44 sm:w-56"
               />
               {searchQuery && (
                 <button
@@ -229,97 +249,85 @@ export default function UnidadesVendidasPanel() {
               )}
             </div>
 
-            {/* Selector Mes Desde */}
-            <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Desde:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Selector Mes Desde */}
+              <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Desde:</span>
+                <select
+                  value={mesDesde}
+                  onChange={(e) => setMesDesde(Number(e.target.value))}
+                  aria-label="Mes desde"
+                  className="bg-slate-950 text-xs text-slate-200 focus:outline-none cursor-pointer"
+                >
+                  {MONTHS_LIST.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Selector Mes Hasta */}
+              <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Hasta:</span>
+                <select
+                  value={mesHasta}
+                  onChange={(e) => setMesHasta(Number(e.target.value))}
+                  aria-label="Mes hasta"
+                  className="bg-slate-950 text-xs text-slate-200 focus:outline-none cursor-pointer"
+                >
+                  {MONTHS_LIST.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {!esUltimos6Meses && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedYear(currentYear)
+                    setMesDesde(defaultMesDesde)
+                    setMesHasta(currentMonth)
+                  }}
+                  className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-blue-400 text-xs font-semibold px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  title="Volver al intervalo de los últimos 6 meses hasta el mes actual"
+                >
+                  Últimos 6 meses
+                </button>
+              )}
+
+              {!esAnioCompleto && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMesDesde(1)
+                    setMesHasta(12)
+                  }}
+                  className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  title="Mostrar los 12 meses del año"
+                >
+                  Todo el año
+                </button>
+              )}
+
+              {/* Selector de Año (idéntico a Valor Total Pedidos) */}
               <select
-                value={mesDesde}
-                onChange={(e) => setMesDesde(Number(e.target.value))}
-                aria-label="Mes desde"
-                className="bg-slate-950 text-xs text-slate-200 focus:outline-none cursor-pointer"
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                aria-label="Seleccionar año"
+                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer font-semibold"
               >
-                {MONTHS_LIST.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
+                {yearsList.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
                   </option>
                 ))}
               </select>
             </div>
-
-            {/* Selector Mes Hasta */}
-            <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Hasta:</span>
-              <select
-                value={mesHasta}
-                onChange={(e) => setMesHasta(Number(e.target.value))}
-                aria-label="Mes hasta"
-                className="bg-slate-950 text-xs text-slate-200 focus:outline-none cursor-pointer"
-              >
-                {MONTHS_LIST.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {!esUltimos6Meses && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedYear(currentYear)
-                  setMesDesde(defaultMesDesde)
-                  setMesHasta(currentMonth)
-                }}
-                className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-blue-400 text-xs font-semibold px-2.5 py-1 rounded-lg transition cursor-pointer"
-                title="Volver al intervalo de los últimos 6 meses hasta el mes actual"
-              >
-                Últimos 6 meses
-              </button>
-            )}
-
-            {!esAnioCompleto && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMesDesde(1)
-                  setMesHasta(12)
-                }}
-                className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold px-2.5 py-1 rounded-lg transition cursor-pointer"
-                title="Mostrar los 12 meses del año"
-              >
-                Todo el año
-              </button>
-            )}
-
-            {/* Selector de Año (idéntico a Valor Total Pedidos) */}
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              aria-label="Seleccionar año"
-              className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer font-semibold"
-            >
-              {yearsList.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => setIsCollapsed((prev) => !prev)}
-              className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold px-2.5 py-1 rounded-lg transition cursor-pointer"
-            >
-              {isCollapsed ? '🔽 Ver tabla' : '🔼 Contraer'}
-            </button>
           </div>
-        </div>
-      </div>
-
-      {/* Tabla con Meses en Columnas + Columna Total + Columna Variación % + Fila Total unidades */}
-      {!isCollapsed && (
-        <div>
           {error && (
             <div className="m-4 bg-rose-500/10 border border-rose-500/30 text-rose-300 px-4 py-3 rounded-xl text-xs font-medium">
               ❌ {error}

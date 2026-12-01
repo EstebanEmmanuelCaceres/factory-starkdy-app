@@ -72,6 +72,76 @@ class RemitoService
         return ['nombre' => "remito-{$pedido->codigo}.pdf", 'contenido' => $this->disco()->get($remito->ruta)];
     }
 
+    /**
+     * Genera (si todavía no existen) los remitos de varios pedidos completados y devuelve un único PDF
+     * listo para descargar (un remito por página cuando hay más de uno).
+     *
+     * @param array<int, int> $pedidoIds
+     * @return array{nombre: string, contenido: string}
+     */
+    public function generarYDescargarLote(array $pedidoIds, User $usuario): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $pedidoIds)));
+        $pedidos = $this->pedidos->buscarVariosParaRemito($ids);
+
+        $ordenados = [];
+        $noCompletados = [];
+        foreach ($ids as $id) {
+            /** @var Pedido|null $pedido */
+            $pedido = $pedidos->get($id);
+            if (! $pedido) {
+                throw (new ModelNotFoundException())->setModel(Pedido::class, [$id]);
+            }
+            if ($pedido->estado !== self::ESTADO_REQUERIDO) {
+                $noCompletados[] = $pedido->codigo ?: "#{$pedido->id}";
+            }
+            $ordenados[] = $pedido;
+        }
+
+        if ($noCompletados !== []) {
+            throw ValidationException::withMessages([
+                'pedido_ids' => 'Solo se pueden generar remitos de pedidos en estado Completado (' . implode(', ', $noCompletados) . ').',
+            ]);
+        }
+
+        $existentes = $this->remitos->buscarPorPedidos($ids);
+        $remitosPorPedido = [];
+
+        foreach ($ordenados as $pedido) {
+            if ($existente = $existentes->get($pedido->id)) {
+                $this->restaurarArchivoSiFalta($existente, $pedido);
+                $remitosPorPedido[$pedido->id] = $existente;
+                continue;
+            }
+
+            $ruta = $this->guardarPdf($pedido);
+
+            try {
+                $remitosPorPedido[$pedido->id] = $this->remitos->crear($pedido->id, $ruta, $usuario->id);
+            } catch (UniqueConstraintViolationException) {
+                $remitosPorPedido[$pedido->id] = $this->remitos->buscarPorPedido($pedido->id);
+            }
+        }
+
+        if (count($ordenados) === 1) {
+            $unico = $ordenados[0];
+            $remito = $remitosPorPedido[$unico->id];
+
+            return [
+                'nombre' => "remito-{$unico->codigo}.pdf",
+                'contenido' => $this->disco()->get($remito->ruta),
+            ];
+        }
+
+        $listaDatos = array_map(fn(Pedido $pedido) => $this->datosParaPdf($pedido), $ordenados);
+        $contenido = RemitoPdf::generarLote($listaDatos, config('remito.logo'), config('remito.marca_agua'));
+
+        return [
+            'nombre' => 'remitos-' . now()->format('Y-m-d') . '.pdf',
+            'contenido' => $contenido,
+        ];
+    }
+
     private function pedidoCompletado(int $pedidoId): Pedido
     {
         $pedido = $this->pedidos->buscarParaRemito($pedidoId)
@@ -107,10 +177,13 @@ class RemitoService
         return Storage::disk(config('remito.disco'));
     }
 
+    private function datosParaPdf(Pedido $pedido): array
+    {
+        return (new RemitoDatosResource($pedido))->resolve() + ['emisor' => config('remito.emisor')];
+    }
+
     private function renderizar(Pedido $pedido): string
     {
-        $datos = (new RemitoDatosResource($pedido))->resolve() + ['emisor' => config('remito.emisor')];
-
-        return RemitoPdf::generar($datos, config('remito.logo'), config('remito.marca_agua'));
+        return RemitoPdf::generar($this->datosParaPdf($pedido), config('remito.logo'), config('remito.marca_agua'));
     }
 }

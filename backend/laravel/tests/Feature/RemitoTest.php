@@ -182,4 +182,116 @@ class RemitoTest extends TestCase
             ],
         ], (new RemitoDatosResource($pedido))->resolve());
     }
+
+    private function crearSegundoPedidoCompletado(): Pedido
+    {
+        $cliente = Cliente::create(['nombre_cliente' => 'Ana', 'nombre_empresa' => 'Tienda Sur', 'telefono' => '2']);
+        $segundo = Pedido::create([
+            'cliente_id' => $cliente->id,
+            'user_id' => $this->vendedor->id,
+            'codigo' => 'PD-998877',
+            'prioridad' => 'normal',
+            'precio' => 3000,
+            'estado' => 'completado',
+        ]);
+        $mate = Producto::where('nombre', 'Mate')->first();
+        $segundo->productos()->attach($mate->id, ['cantidad' => 10, 'atributos' => []]);
+
+        return $segundo;
+    }
+
+    public function test_descarga_lote_genera_los_faltantes_y_devuelve_pdf_combinado(): void
+    {
+        $segundo = $this->crearSegundoPedidoCompletado();
+
+        $respuesta = $this->actingAs($this->encargado)
+            ->post('/api/pedidos/remitos/descargar', [
+                'pedido_ids' => [$this->pedido->id, $segundo->id],
+            ], ['Accept' => 'application/json'])
+            ->assertOk();
+
+        $respuesta->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('remitos-', $respuesta->headers->get('Content-Disposition'));
+        $contenido = $respuesta->getContent();
+        $this->assertStringStartsWith('%PDF', $contenido);
+        $this->assertStringContainsString('/Count 2', $contenido);
+
+        // Ambos quedaron generados y guardados individualmente
+        $this->assertSame(2, Remito::count());
+        foreach (Remito::all() as $remito) {
+            Storage::disk('local')->assertExists($remito->ruta);
+        }
+    }
+
+    public function test_descarga_lote_no_sobrescribe_remitos_ya_existentes(): void
+    {
+        $segundo = $this->crearSegundoPedidoCompletado();
+        $this->generar()->assertCreated();
+        Storage::disk('local')->put($this->archivo(), 'ARCHIVO ORIGINAL');
+
+        $this->actingAs($this->admin)
+            ->post('/api/pedidos/remitos/descargar', [
+                'pedido_ids' => [$this->pedido->id, $segundo->id],
+            ], ['Accept' => 'application/json'])
+            ->assertOk();
+
+        $this->assertSame(2, Remito::count());
+        $this->assertSame('ARCHIVO ORIGINAL', Storage::disk('local')->get($this->archivo()));
+    }
+
+    public function test_descarga_lote_con_un_solo_pedido_devuelve_su_nombre_individual(): void
+    {
+        $respuesta = $this->actingAs($this->admin)
+            ->post('/api/pedidos/remitos/descargar', [
+                'pedido_ids' => [$this->pedido->id],
+            ], ['Accept' => 'application/json'])
+            ->assertOk();
+
+        $this->assertStringContainsString('remito-PD-473612.pdf', $respuesta->headers->get('Content-Disposition'));
+        $this->assertSame(1, Remito::count());
+    }
+
+    public function test_descarga_lote_valida_estado_permisos_y_seleccion(): void
+    {
+        $this->actingAs($this->vendedor)
+            ->postJson('/api/pedidos/remitos/descargar', ['pedido_ids' => [$this->pedido->id]])
+            ->assertForbidden();
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/pedidos/remitos/descargar', ['pedido_ids' => []])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('pedido_ids');
+
+        $noCompletado = $this->crearSegundoPedidoCompletado();
+        $noCompletado->update(['estado' => 'en_progreso']);
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/pedidos/remitos/descargar', ['pedido_ids' => [$this->pedido->id, $noCompletado->id]])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('pedido_ids');
+
+        $this->assertSame(0, Remito::count());
+    }
+
+    public function test_despacho_informa_si_el_pedido_ya_tiene_remito(): void
+    {
+        $this->pedido->pagos()->create([
+            'monto' => 5000,
+            'estado' => 'pagado',
+            'medio_pago' => 'transferencia',
+            'tipo_cobro' => 'unico',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/pedidos/despacho')
+            ->assertOk()
+            ->assertJsonPath('data.0.remito_exists', false);
+
+        $this->generar()->assertCreated();
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/pedidos/despacho')
+            ->assertOk()
+            ->assertJsonPath('data.0.remito_exists', true);
+    }
 }

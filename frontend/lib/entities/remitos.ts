@@ -26,11 +26,26 @@ export async function generarRemito(pedidoId: number): Promise<RemitoGenerado> {
 // Baja el PDF guardado y lo descarga en el navegador. El endpoint exige sesión, por eso no es un link directo.
 export async function descargarRemito(pedidoId: number, codigoPedido: string): Promise<void> {
   const { data } = await api.get<Blob>(`/pedidos/${pedidoId}/remito`, { responseType: 'blob' })
+  dispararDescargaBlob(data, `remito-${codigoPedido}.pdf`)
+}
 
-  const url = URL.createObjectURL(data)
+// Genera los remitos faltantes para los pedidos indicados y descarga un único PDF combinado (un remito por página).
+export async function descargarRemitosLote(pedidoIds: number[], codigoUnico?: string): Promise<void> {
+  const { data } = await api.post<Blob>(
+    '/pedidos/remitos/descargar',
+    { pedido_ids: pedidoIds },
+    { responseType: 'blob', timeout: 120000 }
+  )
+  const hoy = new Date().toISOString().slice(0, 10)
+  const nombre = pedidoIds.length === 1 && codigoUnico ? `remito-${codigoUnico}.pdf` : `remitos-${hoy}.pdf`
+  dispararDescargaBlob(data, nombre)
+}
+
+function dispararDescargaBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
   const enlace = document.createElement('a')
   enlace.href = url
-  enlace.download = `remito-${codigoPedido}.pdf`
+  enlace.download = filename
   document.body.appendChild(enlace)
   enlace.click()
   enlace.remove()

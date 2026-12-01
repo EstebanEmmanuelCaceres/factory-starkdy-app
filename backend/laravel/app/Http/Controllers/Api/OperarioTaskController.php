@@ -79,6 +79,13 @@ class OperarioTaskController extends Controller
             }
         }
 
+        if ($request->filled('categoria_id')) {
+            $categoriaId = (int) $request->input('categoria_id');
+            $query->whereHas('etapaProducto.etapa.categorias', function ($cq) use ($categoriaId) {
+                $cq->where('categorias.id', $categoriaId);
+            });
+        }
+
         $tasks = $query->orderBy('created_at', 'asc')->get();
 
         foreach ($tasks as $task) {
@@ -105,7 +112,7 @@ class OperarioTaskController extends Controller
             }
 
             $task->setAttribute('dependencias_info', $depsInfo);
-            // Compatibilidad de estructura: mapear etapa para que contenga producto y nombre de etapa maestro
+            // Compatibilidad de estructura: mapear etapa para que contenga producto, categorías y nombre de etapa maestro
             if ($ep) {
                 $task->setAttribute('etapa', [
                     'id' => $ep->id,
@@ -113,6 +120,10 @@ class OperarioTaskController extends Controller
                     'orden' => $ep->orden,
                     'producto_id' => $ep->producto_id,
                     'producto' => $ep->producto,
+                    'categorias' => $ep->etapa?->categorias
+                        ?->map(fn($c) => ['id' => $c->id, 'nombre' => $c->nombre])
+                        ->values()
+                        ->all() ?? [],
                 ]);
             }
         }

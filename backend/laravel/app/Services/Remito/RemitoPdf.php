@@ -25,24 +25,52 @@ class RemitoPdf extends FPDF
     private array $datos = [];
 
     /**
+     * Datos del próximo remito al generar varios en un mismo PDF: se aplican en Header()
+     * después de que FPDF dibuje el Footer() de la última hoja del remito anterior.
+     *
+     * @var array<string, mixed>|null
+     */
+    private ?array $siguienteDatos = null;
+
+    /**
      * @param array{codigo: string, cliente: array{empresa: ?string, contacto: ?string}, lineas: array<int, array{cantidad: int, producto: string, atributos: array<int, array{etiqueta: string, valor: string}>}>, emisor: array{razon_social: string, cuit: string, lugar: string, web: string}} $datos
      * @return string bytes del PDF
      */
     public static function generar(array $datos, string $logo, string $marcaAgua): string
     {
+        return self::generarLote([$datos], $logo, $marcaAgua);
+    }
+
+    /**
+     * Dibuja uno o varios remitos en un único PDF (cada pedido empieza en una hoja nueva).
+     *
+     * @param array<int, array{codigo: string, cliente: array{empresa: ?string, contacto: ?string}, lineas: array<int, array{cantidad: int, producto: string, atributos: array<int, array{etiqueta: string, valor: string}>}>, emisor: array{razon_social: string, cuit: string, lugar: string, web: string}}> $listaDatos
+     * @return string bytes del PDF
+     */
+    public static function generarLote(array $listaDatos, string $logo, string $marcaAgua): string
+    {
+        if ($listaDatos === []) {
+            throw new \InvalidArgumentException('Se requiere al menos un remito para generar el PDF.');
+        }
+
         $pdf = new self('P', 'mm', 'A4');
-        $pdf->datos = $datos + ['logo' => $logo, 'marca_agua' => $marcaAgua];
         $pdf->SetMargins(self::MARGEN, 10, self::MARGEN);
         $pdf->SetAutoPageBreak(false);
         $pdf->SetCreator('StarkDy', true); // true: texto ya en UTF-8 (evita utf8_encode, obsoleta desde PHP 8.2)
-        $pdf->SetTitle("Remito {$datos['codigo']}", true);
+        $titulo = count($listaDatos) === 1
+            ? "Remito {$listaDatos[0]['codigo']}"
+            : 'Remitos (' . count($listaDatos) . ')';
+        $pdf->SetTitle($titulo, true);
 
-        $pdf->AddPage();
-        $pdf->titulo();
-        $pdf->SetY(self::TABLA_PRIMERA_HOJA);
-        $pdf->encabezadoTabla();
-        foreach ($datos['lineas'] as $linea) {
-            $pdf->fila($linea);
+        foreach ($listaDatos as $datos) {
+            $pdf->siguienteDatos = $datos + ['logo' => $logo, 'marca_agua' => $marcaAgua];
+            $pdf->AddPage();
+            $pdf->titulo();
+            $pdf->SetY(self::TABLA_PRIMERA_HOJA);
+            $pdf->encabezadoTabla();
+            foreach ($datos['lineas'] as $linea) {
+                $pdf->fila($linea);
+            }
         }
 
         return $pdf->Output('S');
@@ -51,6 +79,11 @@ class RemitoPdf extends FPDF
     // FPDF llama a Header() y Footer() solo en cada hoja
     public function Header(): void
     {
+        if ($this->siguienteDatos !== null) {
+            $this->datos = $this->siguienteDatos;
+            $this->siguienteDatos = null;
+        }
+
         $this->marcaDeAgua();
 
         $emisor = $this->datos['emisor'];

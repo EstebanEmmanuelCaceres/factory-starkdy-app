@@ -52,6 +52,30 @@ class RemitoController extends Controller
         ]);
     }
 
+    /**
+     * Genera los remitos faltantes para los pedidos indicados y descarga un único PDF combinado.
+     */
+    public function lote(Request $request): Response
+    {
+        $this->autorizar($request);
+
+        $validated = $request->validate([
+            'pedido_ids' => ['required', 'array', 'min:1'],
+            'pedido_ids.*' => ['integer', 'distinct', 'exists:pedidos,id'],
+        ], [
+            'pedido_ids.required' => 'Seleccioná al menos un pedido para descargar remitos.',
+            'pedido_ids.min' => 'Seleccioná al menos un pedido para descargar remitos.',
+        ]);
+
+        $remito = $this->remitos->generarYDescargarLote($validated['pedido_ids'], $request->user());
+
+        return response($remito['contenido'], 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="' . $remito['nombre'] . '"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     private function autorizar(Request $request): void
     {
         abort_unless(

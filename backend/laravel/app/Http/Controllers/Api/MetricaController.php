@@ -180,69 +180,65 @@ class MetricaController extends Controller
             ? $currentUser->id
             : ($validated['vendedor_id'] ?? null);
 
-        // Generamos la lista de días en formato Y-m-d
+        // Generamos la lista de días hábiles (lunes a viernes, excluyendo sábado y domingo) en formato Y-m-d
         $fechas = [];
         $cursor = $desde->copy()->startOfDay();
         $hastaDay = $hasta->copy()->startOfDay();
         while ($cursor->lte($hastaDay)) {
-            $fechas[] = $cursor->format('Y-m-d');
+            if (!$cursor->isWeekend()) {
+                $fechas[] = $cursor->format('Y-m-d');
+            }
             $cursor->addDay();
         }
 
-        // Obtenemos los usuarios con rol vendedor o que hayan registrado pedidos/pagos en el sistema
+        // Obtenemos únicamente los usuarios con rol de vendedor
         $vendedoresQuery = User::query()
-            ->where(function ($q) {
-                $q->whereHas('role', fn ($rq) => $rq->whereIn('slug', ['vendedor', 'vendedora']))
-                  ->orWhereHas('pedidos');
-            });
+            ->whereHas('role', fn ($rq) => $rq->whereIn('slug', ['vendedor', 'vendedora']));
 
         if ($vendedorId) {
             $vendedoresQuery->where('id', $vendedorId);
         }
 
         $vendedores = $vendedoresQuery->select('id', 'name')->orderBy('name')->get();
+        $vendedorIds = $vendedores->pluck('id')->all();
 
         // ── Cobros por día y vendedor ────────────────────────────────
-        $pagosQuery = Pago::query()
-            ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
-            ->where('pagos.estado', 'pagado')
-            ->whereRaw('COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at) BETWEEN ? AND ?', [$desde, $hasta])
-            ->selectRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)) as fecha')
-            ->selectRaw('pedidos.user_id as vendedor_id')
-            ->selectRaw('SUM(pagos.monto) as total')
-            ->groupByRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)), pedidos.user_id');
-
-        if ($vendedorId) {
-            $pagosQuery->where('pedidos.user_id', $vendedorId);
-        }
-
-        $pagosRows = $pagosQuery->get();
-
-        // Mapeamos [vendedor_id][fecha] => total
         $cobrosMap = [];
-        foreach ($pagosRows as $row) {
-            $cobrosMap[$row->vendedor_id][$row->fecha] = (float) $row->total;
+        if (!empty($vendedorIds) && !empty($fechas)) {
+            $pagosRows = Pago::query()
+                ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
+                ->where('pagos.estado', 'pagado')
+                ->whereIn('pedidos.user_id', $vendedorIds)
+                ->whereRaw('COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at) BETWEEN ? AND ?', [$desde, $hasta])
+                ->selectRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)) as fecha')
+                ->selectRaw('pedidos.user_id as vendedor_id')
+                ->selectRaw('SUM(pagos.monto) as total')
+                ->groupByRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)), pedidos.user_id')
+                ->get();
+
+            // Mapeamos [vendedor_id][fecha] => total
+            foreach ($pagosRows as $row) {
+                $cobrosMap[$row->vendedor_id][$row->fecha] = (float) $row->total;
+            }
         }
 
         // ── Ventas (pedidos creados) por día y vendedor ───────────────
-        $pedidosQuery = Pedido::query()
-            ->ventas() // las reposiciones no son ventas
-            ->whereBetween('created_at', [$desde, $hasta])
-            ->whereDoesntHave('ultimoEstado', fn ($q) => $q->where('estado', 'cancelado'))
-            ->selectRaw('DATE(created_at) as fecha')
-            ->selectRaw('user_id as vendedor_id')
-            ->selectRaw('SUM(precio) as total')
-            ->groupByRaw('DATE(created_at), user_id');
-
-        if ($vendedorId) {
-            $pedidosQuery->where('user_id', $vendedorId);
-        }
-
-        $pedidosRows = $pedidosQuery->get();
-
         $ventasMap = [];
-        foreach ($pedidosRows as $row) {
-            $ventasMap[$row->vendedor_id][$row->fecha] = (float) $row->total;
+        if (!empty($vendedorIds) && !empty($fechas)) {
+            $pedidosRows = Pedido::query()
+                ->ventas() // las reposiciones no son ventas
+                ->whereIn('user_id', $vendedorIds)
+                ->whereBetween('created_at', [$desde, $hasta])
+                ->whereDoesntHave('ultimoEstado', fn ($q) => $q->where('estado', 'cancelado'))
+                ->selectRaw('DATE(created_at) as fecha')
+                ->selectRaw('user_id as vendedor_id')
+                ->selectRaw('SUM(precio) as total')
+                ->groupByRaw('DATE(created_at), user_id')
+                ->get();
+
+            foreach ($pedidosRows as $row) {
+                $ventasMap[$row->vendedor_id][$row->fecha] = (float) $row->total;
+            }
         }
 
         // Armamos las series para cada vendedor

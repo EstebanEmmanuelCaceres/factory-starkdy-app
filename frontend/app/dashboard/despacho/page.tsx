@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import RoleGuard from '@/components/RoleGuard'
 import PedidoDetailModal from '@/components/PedidoDetailModal'
 import PedidoThumbnail from '@/components/PedidoThumbnail'
+import BotonRemito from '@/components/Remito/BotonRemito'
 import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLineaResumen'
 import {
   fetchPedidosDespacho,
@@ -11,6 +12,7 @@ import {
   type Pedido,
 } from '@/lib/pedidos'
 import { downloadDespachoClientesCsv } from '@/lib/despachoCsv'
+import { descargarRemitosLote } from '@/lib/entities/remitos'
 
 // Portada del pedido: imagen principal, o la primera del pedido, o la de sus productos
 const getPedidoCoverUrl = (pedido: Pedido) =>
@@ -40,6 +42,7 @@ export default function DespachoPage() {
   // Selección masiva por checkbox
   const [seleccionados, setSeleccionados] = useState<number[]>([])
   const [actualizandoEstado, setActualizandoEstado] = useState(false)
+  const [descargandoRemitos, setDescargandoRemitos] = useState(false)
 
   // Modal de detalle de pedido
   const [selectedPedidoForView, setSelectedPedidoForView] = useState<Pedido | null>(null)
@@ -148,6 +151,43 @@ export default function DespachoPage() {
     showNotification(
       `CSV generado correctamente con ${lista.length} ${lista.length === 1 ? 'pedido' : 'pedidos'}`
     )
+  }
+
+  const handleRemitoGenerado = (pedidoId: number) => {
+    setPedidos((prev) =>
+      prev.map((p) => (p.id === pedidoId ? { ...p, remito_exists: true } : p))
+    )
+    setSelectedPedidoForView((prev) =>
+      prev && prev.id === pedidoId ? { ...prev, remito_exists: true } : prev
+    )
+  }
+
+  const handleDescargarRemitosSeleccionados = async () => {
+    if (pedidosSeleccionados.length === 0 || descargandoRemitos) return
+    setDescargandoRemitos(true)
+    setError('')
+    try {
+      const ids = pedidosSeleccionados.map((p) => p.id)
+      const codigoUnico = pedidosSeleccionados.length === 1 ? pedidosSeleccionados[0].codigo : undefined
+      await descargarRemitosLote(ids, codigoUnico)
+
+      const idSet = new Set(ids)
+      setPedidos((prev) =>
+        prev.map((p) => (idSet.has(p.id) ? { ...p, remito_exists: true } : p))
+      )
+      setSelectedPedidoForView((prev) =>
+        prev && idSet.has(prev.id) ? { ...prev, remito_exists: true } : prev
+      )
+      showNotification(
+        ids.length === 1
+          ? 'Remito generado y descargado correctamente'
+          : `${ids.length} remitos generados y descargados en un PDF`
+      )
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al generar y descargar los remitos')
+    } finally {
+      setDescargandoRemitos(false)
+    }
   }
 
   const handleMarcarEnviados = async () => {
@@ -371,11 +411,26 @@ export default function DespachoPage() {
                 {seleccionados.length} seleccionado{seleccionados.length === 1 ? '' : 's'}
               </span>
               <span className="text-xs text-slate-300">
-                Listos para exportar datos de cliente a CSV o registrar envío.
+                Listos para exportar datos de cliente a CSV, descargar remitos o registrar envío.
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDescargarRemitosSeleccionados}
+                disabled={descargandoRemitos}
+                className="h-9 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 text-xs font-bold text-white shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Generar los remitos faltantes y descargar todos los seleccionados en un solo PDF"
+              >
+                <span>{descargandoRemitos ? '⏳' : '📄'}</span>
+                <span>
+                  {descargandoRemitos
+                    ? 'Generando remitos...'
+                    : `Descargar remitos (${seleccionados.length})`}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => handleExportCsv(pedidosSeleccionados)}
@@ -449,7 +504,7 @@ export default function DespachoPage() {
                     <th className="px-3 py-3.5">Productos</th>
                     <th className="px-3 py-3.5 text-center">Estado y Pago</th>
                     <th className="px-3 py-3.5">Vendedor</th>
-                    <th className="pl-2 pr-4 py-3.5 text-right">Detalle</th>
+                    <th className="pl-2 pr-4 py-3.5 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-xs">
@@ -616,19 +671,27 @@ export default function DespachoPage() {
                           {pedido.user?.name || 'Sin asignar'}
                         </td>
 
-                        {/* Botón ver detalle */}
+                        {/* Acciones: remito y detalle */}
                         <td
                           className="pl-2 pr-4 py-3.5 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <button
-                            type="button"
-                            onClick={() => setSelectedPedidoForView(pedido)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 transition cursor-pointer"
-                            title="Ver ficha completa del pedido y del cliente"
-                          >
-                            👁️
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <BotonRemito
+                              pedido={pedido}
+                              onGenerado={handleRemitoGenerado}
+                              onError={setError}
+                              variante="icono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPedidoForView(pedido)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 transition cursor-pointer"
+                              title="Ver ficha completa del pedido y del cliente"
+                            >
+                              👁️
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     )
