@@ -11,12 +11,24 @@ use Illuminate\Http\JsonResponse;
 
 class ProductoController extends Controller
 {
+    private const PRODUCTO_RELATIONS = [
+        'imagenes',
+        'imagenPrincipal',
+        'variantes',
+        'etapasProductos:id,producto_id,etapa_id,orden',
+        'etapasProductos.etapa:id,nombre',
+    ];
+
     /**
      * Display a listing of the resource.
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Producto::with(['imagenes', 'imagenPrincipal', 'variantes']);
+        $query = $request->boolean('incluir_archivados')
+            ? Producto::withTrashed()
+            : Producto::query();
+
+        $query->with(self::PRODUCTO_RELATIONS);
 
         // Búsqueda opcional por nombre, SKU o término general
         if ($request->has('nombre') && !empty($request->input('nombre'))) {
@@ -33,7 +45,7 @@ class ProductoController extends Controller
             });
         }
 
-        $productos = $query->get();
+        $productos = $query->get()->each(fn (Producto $producto) => $this->attachEtapasMeta($producto));
 
         return response()->json([
             'status' => 'success',
@@ -68,11 +80,13 @@ class ProductoController extends Controller
         }
 
         $producto = Producto::create($validated);
+        $producto->load(self::PRODUCTO_RELATIONS);
+        $this->attachEtapasMeta($producto);
 
         return response()->json([
             'status' => 'success',
             'message' => 'Producto creado correctamente',
-            'data' => $producto->load(['imagenes', 'imagenPrincipal', 'variantes'])
+            'data' => $producto
         ], 201);
     }
 
@@ -81,7 +95,7 @@ class ProductoController extends Controller
      */
     public function show($id): JsonResponse
     {
-        $producto = Producto::with(['imagenes', 'imagenPrincipal', 'variantes'])->find($id);
+        $producto = Producto::with(self::PRODUCTO_RELATIONS)->find($id);
 
         if (!$producto) {
             return response()->json([
@@ -89,6 +103,8 @@ class ProductoController extends Controller
                 'message' => 'Producto no encontrado'
             ], 404);
         }
+
+        $this->attachEtapasMeta($producto);
 
         return response()->json([
             'status' => 'success',
@@ -133,11 +149,13 @@ class ProductoController extends Controller
         }
 
         $producto->update($validated);
+        $producto->load(self::PRODUCTO_RELATIONS);
+        $this->attachEtapasMeta($producto);
 
         return response()->json([
             'status' => 'success',
             'message' => 'Producto actualizado correctamente',
-            'data' => $producto->load(['imagenes', 'imagenPrincipal', 'variantes'])
+            'data' => $producto
         ]);
     }
 
@@ -161,5 +179,19 @@ class ProductoController extends Controller
             'status' => 'success',
             'message' => 'Producto eliminado correctamente'
         ]);
+    }
+
+    private function attachEtapasMeta(Producto $producto): Producto
+    {
+        $producto->loadMissing([
+            'etapasProductos:id,producto_id,etapa_id,orden',
+            'etapasProductos.etapa:id,nombre',
+        ]);
+
+        $producto->setAttribute('tiene_etapas_personalizadas', $producto->tieneEtapasPersonalizadas());
+        $producto->setAttribute('etapas_count', $producto->etapasProductos->count());
+        $producto->unsetRelation('etapasProductos');
+
+        return $producto;
     }
 }

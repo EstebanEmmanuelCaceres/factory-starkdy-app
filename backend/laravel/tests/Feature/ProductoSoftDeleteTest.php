@@ -45,6 +45,7 @@ class ProductoSoftDeleteTest extends TestCase
             'nombre' => 'Producto Legacy',
             'precio' => 1000,
         ]);
+        $producto->asignarEtapasPorDefecto();
 
         $this->assertCount(3, $producto->etapasProductos);
 
@@ -113,6 +114,7 @@ class ProductoSoftDeleteTest extends TestCase
                 ],
             ],
         ]);
+        $prodAdjunto->asignarEtapasPorDefecto();
         $prodAjeno = Producto::create(['nombre' => 'Otro Producto Legacy', 'precio' => 2000]);
         $prodNuevoActivo = Producto::create(['nombre' => 'Producto Nuevo TN', 'precio' => 8000]);
 

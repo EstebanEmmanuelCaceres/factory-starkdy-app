@@ -46,8 +46,9 @@ class PedidoNoModificaEtapasProductoTest extends TestCase
 
     public function test_editar_un_pedido_con_etapas_vacias_no_borra_las_etapas_del_producto(): void
     {
-        // Cada producto recibe 3 etapas por defecto
+        // Configurar 3 etapas en el producto de prueba
         $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $mate->asignarEtapasPorDefecto();
         $antes = $this->etapasActivas($mate);
 
         $pedido = Pedido::create([

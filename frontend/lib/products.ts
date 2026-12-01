@@ -29,6 +29,8 @@ export interface Product {
   precio: number | null
   atributos: AtributoProducto[]
   variantes?: ProductVariant[]
+  tiene_etapas_personalizadas?: boolean
+  etapas_count?: number
 }
 
 export function productMatchesQuery(
@@ -56,8 +58,20 @@ export interface UpdateProductInput {
   atributos?: AtributoProducto[]
 }
 
-export async function fetchProducts(filters?: { nombre?: string; sku?: string; search?: string }): Promise<Product[]> {
-  const { data } = await api.get<{ status: string; data: Product[] }>('/productos', { params: filters })
+export async function fetchProducts(filters?: {
+  nombre?: string
+  sku?: string
+  search?: string
+  incluir_archivados?: boolean
+}): Promise<Product[]> {
+  const params: Record<string, string> = {}
+  if (filters?.nombre) params.nombre = filters.nombre
+  if (filters?.sku) params.sku = filters.sku
+  if (filters?.search) params.search = filters.search
+  if (filters?.incluir_archivados) params.incluir_archivados = '1'
+  const { data } = await api.get<{ status: string; data: Product[] }>('/productos', {
+    params: Object.keys(params).length > 0 ? params : undefined
+  })
   return data.data
 }
 

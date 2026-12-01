@@ -332,8 +332,9 @@ class TiendanubeWebhookTest extends TestCase
         $this->assertCount(0, $pedido->productos);
         $this->assertSame(0, $pedido->tareas()->count());
 
-        // 2. Un usuario del sistema edita el pedido y le asigna un producto existente (ej. Cubrepatente)
+        // 2. Un usuario del sistema edita el pedido y le asigna un producto existente con etapas (ej. Cubrepatente)
         $cubrepatente = Producto::where('sku', 'CUBRE-01')->first();
+        $cubrepatente->asignarEtapasPorDefecto();
         $this->actingAs($this->admin)->patchJson("/api/pedidos/{$pedido->id}", [
             'productos' => [
                 ['id' => $cubrepatente->id, 'cantidad' => 1],

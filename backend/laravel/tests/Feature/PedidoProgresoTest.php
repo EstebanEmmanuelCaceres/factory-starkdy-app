@@ -64,11 +64,19 @@ class PedidoProgresoTest extends TestCase
             ->update(['estado' => ResponsableEtapa::ESTADO_COMPLETADO]);
     }
 
+    private function crearProductoConEtapas(string $nombre, float $precio): Producto
+    {
+        $producto = Producto::create(['nombre' => $nombre, 'precio' => $precio]);
+        $producto->asignarEtapasPorDefecto();
+
+        return $producto;
+    }
+
     public function test_calcula_porcentaje_por_producto_y_promedio_del_pedido(): void
     {
-        // Cada producto recibe 3 etapas por defecto (diseño, producción, finalizado)
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
-        $termo = Producto::create(['nombre' => 'Termo', 'precio' => 200]);
+        // Cada producto configurado con 3 etapas (diseño, producción, finalizado)
+        $mate = $this->crearProductoConEtapas('Mate', 100);
+        $termo = $this->crearProductoConEtapas('Termo', 200);
 
         $pedido = $this->crearPedido('PED-1', 'en_progreso', [$mate, $termo]);
         $this->completarEtapas($pedido, $mate, 1);
@@ -91,7 +99,7 @@ class PedidoProgresoTest extends TestCase
 
     public function test_el_listado_de_pedidos_incluye_el_progreso(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
         $pedido = $this->crearPedido('PED-4', 'en_progreso', [$mate]);
         $this->completarEtapas($pedido, $mate, 1);
 
@@ -104,7 +112,7 @@ class PedidoProgresoTest extends TestCase
 
     public function test_el_detalle_del_pedido_incluye_el_progreso(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
         $pedido = $this->crearPedido('PED-5', 'en_progreso', [$mate]);
         $this->completarEtapas($pedido, $mate, 3);
 
@@ -116,7 +124,7 @@ class PedidoProgresoTest extends TestCase
 
     public function test_agregar_una_etapa_al_producto_no_cambia_el_progreso_de_pedidos_viejos(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
         $pedido = $this->crearPedido('PED-10', 'completado', [$mate]);
         $this->completarEtapas($pedido, $mate, 3);
 
@@ -144,7 +152,7 @@ class PedidoProgresoTest extends TestCase
 
     public function test_muestra_el_progreso_de_un_pedido_puntual(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
         $pedido = $this->crearPedido('PED-3', 'en_progreso', [$mate]);
         $this->completarEtapas($pedido, $mate, 2);
 
@@ -157,8 +165,8 @@ class PedidoProgresoTest extends TestCase
 
     public function test_completa_todas_las_etapas_de_un_producto_en_un_solo_pedido(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
-        $termo = Producto::create(['nombre' => 'Termo', 'precio' => 200]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
+        $termo = $this->crearProductoConEtapas('Termo', 200);
         $pedido = $this->crearPedido('PED-6', 'en_progreso', [$mate, $termo]);
         $this->completarEtapas($pedido, $mate, 1);
 
@@ -179,7 +187,7 @@ class PedidoProgresoTest extends TestCase
 
     public function test_completar_todos_los_productos_completa_el_pedido(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
         $pedido = $this->crearPedido('PED-7', 'en_progreso', [$mate]);
 
         $this->actingAs($this->user)
@@ -191,8 +199,8 @@ class PedidoProgresoTest extends TestCase
 
     public function test_no_completa_etapas_de_un_pedido_pendiente_ni_de_un_producto_ajeno(): void
     {
-        $mate = Producto::create(['nombre' => 'Mate', 'precio' => 100]);
-        $termo = Producto::create(['nombre' => 'Termo', 'precio' => 200]);
+        $mate = $this->crearProductoConEtapas('Mate', 100);
+        $termo = $this->crearProductoConEtapas('Termo', 200);
         $pendiente = $this->crearPedido('PED-8', 'pendiente', [$mate]);
         $enProgreso = $this->crearPedido('PED-9', 'en_progreso', [$mate]);
 

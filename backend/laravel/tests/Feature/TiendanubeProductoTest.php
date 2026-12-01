@@ -65,7 +65,7 @@ class TiendanubeProductoTest extends TestCase
         $this->assertSame('Desc SEO', $botella->descripcion);
         $this->assertEquals(95000.0, (float) $botella->precio);
         $this->assertCount(3, $botella->variantes);
-        $this->assertCount(3, $botella->etapasProductos);
+        $this->assertCount(0, $botella->etapasProductos);
 
         // Los atributos generados cumplen la regla AtributosProducto
         $validator = Validator::make(['atributos' => $botella->atributos], ['atributos' => [new AtributosProducto()]]);

@@ -58,6 +58,7 @@ class ModalEtapasRolesTest extends TestCase
         ]);
 
         $this->producto = Producto::create(['nombre' => 'Producto 1', 'precio' => 1000]);
+        $this->producto->asignarEtapasPorDefecto();
 
         $this->pedido = Pedido::create([
             'codigo' => 'PED-TEST-1',
