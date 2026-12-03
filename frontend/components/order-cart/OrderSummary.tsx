@@ -8,6 +8,7 @@ import { OrderFormValues, getInitials, getLineSubtotal, getOrderTotal } from './
 import { PRIORIDADES } from './PriorityField'
 import { MEDIOS_PAGO } from './PaymentMethodField'
 import { downloadRemitoProformaPdf } from '@/lib/remitoProformaPdf'
+import { ComprobanteLink } from '@/components/cobros/ComprobanteLink'
 
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 })
 const label = 'text-[11px] font-bold uppercase tracking-[.08em] text-[#8390ab]'
@@ -198,6 +199,17 @@ export const OrderSummary = ({ products, onEditLine, codigo }: OrderSummaryProps
                             <span>Pago inicial · {methodLabel}</span>
                             <span className="tabular-nums">− {money.format(paid)}</span>
                         </div>
+                        {payment.comprobanteUrl && (
+                            <div className="flex items-center justify-between text-[13px] text-[#a8b3c8]">
+                                <span>Comprobante de pago</span>
+                                <ComprobanteLink
+                                    url={payment.comprobanteUrl}
+                                    className="font-semibold text-blue-400 hover:underline"
+                                >
+                                    Ver comprobante
+                                </ComprobanteLink>
+                            </div>
+                        )}
                         <div className="flex items-baseline justify-between">
                             <span className="text-[#a8b3c8]">Saldo pendiente</span>
                             <span className="text-lg font-bold tabular-nums text-amber-400">{money.format(pending)}</span>

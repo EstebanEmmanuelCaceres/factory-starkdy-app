@@ -42,7 +42,7 @@ return [
         'access_token' => env('TIENDANUBE_ACCESS_TOKEN'),
         'user_agent' => env('TIENDANUBE_USER_AGENT', 'StarkDY'),
         'webhook_url' => env('TIENDANUBE_WEBHOOK_URL'),
-        // Usuario (vendedor) al que se asignan los pedidos importados; si está vacío se usa el primer admin
+        // Usuario (vendedor) al que se asignan los pedidos importados; si está vacío se usa el vendedor ID 14 y si no existe, el primer admin
         'user_id' => env('TIENDANUBE_USER_ID'),
     ],
 

@@ -4,15 +4,21 @@ import React from 'react'
 import { useFormContext, useWatch } from 'react-hook-form'
 import { OrderFormValues, getOrderTotal, getOrderLinesSubtotal } from './Types'
 import { PaymentMethodField } from './PaymentMethodField'
+import { ComprobanteInput } from '@/components/cobros/ComprobanteInput'
 
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 })
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-export const InitialPaymentField = () => {
+interface InitialPaymentFieldProps {
+    onUploadingChange?: (uploading: boolean) => void
+}
+
+export const InitialPaymentField = ({ onUploadingChange }: InitialPaymentFieldProps) => {
     const { register, setValue, control, formState: { errors } } = useFormContext<OrderFormValues>()
     const lines = useWatch({ control, name: 'lines' })
     const discount = useWatch({ control, name: 'discount' })
     const amount = useWatch({ control, name: 'payment.amount' })
+    const comprobanteUrl = useWatch({ control, name: 'payment.comprobanteUrl' })
     const customTotal = useWatch({ control, name: 'customTotal' })
 
     const linesSubtotal = getOrderLinesSubtotal(lines)
@@ -104,6 +110,19 @@ export const InitialPaymentField = () => {
                     <p className="text-[12px] text-rose-400">{errors.payment.amount.message}</p>
                 )}
                 <PaymentMethodField />
+                <div className="pt-1">
+                    <ComprobanteInput
+                        compact
+                        value={comprobanteUrl}
+                        onChange={(url) => setValue('payment.comprobanteUrl', url, { shouldDirty: true })}
+                        onUploadingChange={onUploadingChange}
+                    />
+                    {comprobanteUrl && (!amount || amount <= 0) && (
+                        <p className="mt-1 text-[11px] text-amber-400">
+                            Ingresá un monto de pago inicial para guardar el comprobante.
+                        </p>
+                    )}
+                </div>
                 <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#34d39947] text-[#a8b3c8]">
                     <div className="flex flex-col">
                         <p className="text-[12px] font-semibold text-[#a8b3c8]">Saldo que queda</p>
