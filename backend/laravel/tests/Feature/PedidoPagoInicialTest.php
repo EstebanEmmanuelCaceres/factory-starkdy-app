@@ -141,4 +141,51 @@ class PedidoPagoInicialTest extends TestCase
         $response->assertStatus(422);
         $response->assertJsonPath('status', 'error');
     }
+
+    public function test_crear_pedido_con_pago_inicial_y_comprobante(): void
+    {
+        $comprobanteUrl = 'http://localhost:8000/storage/comprobantes/recibo-001.pdf';
+
+        $payload = [
+            'cliente_id' => $this->cliente->id,
+            'codigo' => 'PD-TEST-005',
+            'prioridad' => 'normal',
+            'fecha_entrega' => now()->addDays(10)->toDateString(),
+            'precio' => 25000.00,
+            'monto_pago_inicial' => 10000.00,
+            'medio_pago_inicial' => 'transferencia',
+            'comprobante_url_pago_inicial' => $comprobanteUrl,
+        ];
+
+        $response = $this->actingAs($this->user)
+            ->postJson('/api/pedidos', $payload);
+
+        $response->assertStatus(201);
+        $response->assertJsonPath('data.pagos.0.comprobante_url', $comprobanteUrl);
+
+        $pedido = Pedido::with('pagos')->find($response->json('data.id'));
+
+        $this->assertNotNull($pedido);
+        $this->assertCount(1, $pedido->pagos);
+        $this->assertEquals($comprobanteUrl, $pedido->pagos[0]->comprobante_url);
+    }
+
+    public function test_crear_pedido_con_comprobante_url_invalida_retorna_error(): void
+    {
+        $payload = [
+            'cliente_id' => $this->cliente->id,
+            'codigo' => 'PD-TEST-006',
+            'prioridad' => 'normal',
+            'fecha_entrega' => now()->addDays(10)->toDateString(),
+            'precio' => 10000.00,
+            'monto_pago_inicial' => 5000.00,
+            'comprobante_url_pago_inicial' => 'no-es-una-url',
+        ];
+
+        $response = $this->actingAs($this->user)
+            ->postJson('/api/pedidos', $payload);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('status', 'error');
+    }
 }

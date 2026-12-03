@@ -8,6 +8,8 @@ import { CobroEstadoBadge } from '@/components/cobros/CobroEstadoBadge'
 import { CobroFormModal } from '@/components/cobros/CobroFormModal'
 import { CobroCancelModal } from '@/components/cobros/CobroCancelModal'
 import { CobroDetailModal } from '@/components/cobros/CobroDetailModal'
+import { ComprobanteLink } from '@/components/cobros/ComprobanteLink'
+import { QuickComprobanteButton } from '@/components/cobros/QuickComprobanteButton'
 import { COBRO_CANCEL_MODAL_ID, COBRO_DETAIL_MODAL_ID, COBRO_FORM_MODAL_ID } from '@/components/cobros/modalIds'
 import { useModal } from '@/components/Modal/context/ModalContext'
 import { currentMonthRange, formatClienteLabel, formatFechaCobro, formatMoney, medioPagoLabel, tipoCobroLabel } from '@/components/cobros/format'
@@ -386,6 +388,7 @@ function CobrosContent() {
                     <th className="py-4 px-5">Medio · Tipo</th>
                     <th className="py-4 px-5 text-right">Monto</th>
                     <th className="py-4 px-5">Estado</th>
+                    <th className="py-4 px-5">Comprobante</th>
                     <th className="py-4 px-5 text-right">Acciones</th>
                   </tr>
                 </thead>
@@ -415,6 +418,29 @@ function CobrosContent() {
                         {formatMoney(c.monto)}
                       </td>
                       <td className="py-3.5 px-5"><CobroEstadoBadge estado={c.estado} /></td>
+                      <td className="py-3.5 px-5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        {c.comprobante_url ? (
+                          <ComprobanteLink
+                            url={c.comprobante_url}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-300 transition hover:bg-blue-500/20 hover:text-white"
+                          >
+                            Ver
+                          </ComprobanteLink>
+                        ) : c.estado !== 'anulado' ? (
+                          <QuickComprobanteButton
+                            cobroId={c.id}
+                            label="Cargar"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-blue-500 hover:text-white"
+                            onUploaded={() => {
+                              setError('')
+                              refreshAfterChange('Comprobante cargado correctamente.')
+                            }}
+                            onError={setError}
+                          />
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         {c.estado !== 'anulado' && (
                           <>
@@ -444,8 +470,8 @@ function CobrosContent() {
             </div>
             <ul className="md:hidden divide-y divide-slate-800/60">
               {rows.map((c) => (
-                <li key={c.id}>
-                  <button type="button" onClick={() => openDetail(c.id)} className="flex w-full items-center gap-3 px-4 py-3.5 text-left cursor-pointer hover:bg-slate-800/40">
+                <li key={c.id} onClick={() => openDetail(c.id)} className="px-4 py-3.5 cursor-pointer hover:bg-slate-800/40">
+                  <div className="flex w-full items-center gap-3 text-left">
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-slate-100">{c.cliente?.nombre_empresa || c.cliente?.nombre_cliente || '—'}</p>
                       <p className="text-xs text-slate-400"><span className="text-slate-500">{c.pedido?.codigo ?? '—'}</span> · {formatFechaCobro(c.fecha_pago)} · {medioPagoLabel(c.medio_pago)} · {c.vendedor ?? '—'}</p>
@@ -454,7 +480,30 @@ function CobrosContent() {
                       <p className={`font-bold tabular-nums ${c.estado === 'anulado' ? 'text-slate-500 line-through' : 'text-slate-100'}`}>{formatMoney(c.monto)}</p>
                       <CobroEstadoBadge estado={c.estado} />
                     </div>
-                  </button>
+                  </div>
+                  {(c.comprobante_url || c.estado !== 'anulado') && (
+                    <div className="mt-2 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                      {c.comprobante_url ? (
+                        <ComprobanteLink
+                          url={c.comprobante_url}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-300"
+                        >
+                          Ver comprobante
+                        </ComprobanteLink>
+                      ) : (
+                        <QuickComprobanteButton
+                          cobroId={c.id}
+                          label="Cargar comprobante"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300"
+                          onUploaded={() => {
+                            setError('')
+                            refreshAfterChange('Comprobante cargado correctamente.')
+                          }}
+                          onError={setError}
+                        />
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -480,7 +529,13 @@ function CobrosContent() {
         )}
       </div>
 
-      <CobroDetailModal cobroId={detailId} refreshKey={detailRefreshKey} onEdit={openEdit} onCancel={openCancel} />
+      <CobroDetailModal
+        cobroId={detailId}
+        refreshKey={detailRefreshKey}
+        onEdit={openEdit}
+        onCancel={openCancel}
+        onComprobanteUpdated={() => refreshAfterChange('Comprobante actualizado correctamente.')}
+      />
 
       <CobroFormModal
         cobro={editingCobro}

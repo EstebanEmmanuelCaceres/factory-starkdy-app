@@ -36,6 +36,7 @@ class CobroListResource extends JsonResource
             'tipo_cobro' => $this->tipo_cobro,
             'monto' => (float) $this->monto,
             'estado' => $this->estado,
+            'comprobante_url' => $this->comprobante_url,
         ];
     }
 }

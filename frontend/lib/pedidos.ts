@@ -152,6 +152,7 @@ export interface CreatePedidoInput {
   monto_pago_inicial?: number | null
   medio_pago_inicial?: string | null
   observaciones_pago_inicial?: string | null
+  comprobante_url_pago_inicial?: string | null
   productos?: LineaPedidoInput[]
   // Solo los responsables de cada etapa: las etapas se configuran en el producto, no en el pedido
   asignaciones?: { etapa_id?: number; user_id: number | null }[]

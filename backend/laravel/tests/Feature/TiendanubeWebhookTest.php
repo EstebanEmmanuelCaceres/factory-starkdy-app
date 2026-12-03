@@ -369,4 +369,26 @@ class TiendanubeWebhookTest extends TestCase
         // product/created sobre producto inexistente en TN → HTTP 200 sin error
         $this->webhook('product/created', 889)->assertOk()->assertJsonPath('status', 'ok');
     }
+
+    public function test_venta_tiendanube_se_asigna_al_vendedor_id_14_si_existe(): void
+    {
+        $rolVendedor = Role::create(['name' => 'Vendedor', 'slug' => 'vendedor']);
+        $vendedor14 = new User([
+            'name' => 'Vendedor Tiendanube',
+            'email' => 'vendedor14@example.com',
+            'password' => bcrypt('password'),
+            'role_id' => $rolVendedor->id,
+        ]);
+        $vendedor14->id = 14;
+        $vendedor14->save();
+
+        $this->fakeApi($this->orden());
+        $this->webhook('order/paid')->assertOk();
+
+        $pedido = Pedido::with('pagos')->where('tiendanube_order_id', '987654321')->first();
+        $this->assertNotNull($pedido);
+        $this->assertSame(14, $pedido->user_id);
+        $this->assertSame(14, $pedido->pagos->first()->vendedor_id);
+        $this->assertSame(14, $pedido->pagos->first()->registrado_por);
+    }
 }

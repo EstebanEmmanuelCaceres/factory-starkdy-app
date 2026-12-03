@@ -14,9 +14,10 @@ Schedule::command('tiendanube:sincronizar')
     ->withoutOverlapping(10)
     ->when(fn () => config('services.tiendanube.store_id') && config('services.tiendanube.access_token'));
 
-// Respaldo de catálogo de productos de Tiendanube cada hora (sin --reemplazar para no dar de baja productos manuales)
+// Catálogo de Tiendanube → productos y variantes (1 vez al día a las 12:00 hora Argentina, sin --reemplazar)
 Schedule::command('tiendanube:sincronizar-productos')
-    ->hourly()
-    ->withoutOverlapping(15)
+    ->dailyAt('12:00')
+    ->timezone('America/Argentina/Buenos_Aires')
+    ->withoutOverlapping(30)
     ->runInBackground()
     ->when(fn () => config('services.tiendanube.store_id') && config('services.tiendanube.access_token'));

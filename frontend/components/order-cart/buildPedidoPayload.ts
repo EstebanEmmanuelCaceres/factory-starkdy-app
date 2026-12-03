@@ -52,6 +52,7 @@ export function buildCreatePedidoPayload(
         // tipo_pago se omite: el back lo calcula (unico si el pago cubre el total, si no parcial)
         monto_pago_inicial: paid > 0 ? paid : null,
         medio_pago_inicial: paid > 0 ? values.payment.method : null,
+        comprobante_url_pago_inicial: paid > 0 ? values.payment.comprobanteUrl || null : null,
         productos: groupLines(values.lines),
     }
 }

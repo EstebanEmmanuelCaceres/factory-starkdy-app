@@ -20,7 +20,7 @@ export const ComprobanteLink = ({ url, className = '', children }: ComprobanteLi
       <button type="button" onClick={() => setOpen(true)} className={`cursor-pointer ${className}`}>
         {children}
       </button>
-      <Modal isOpen={open} onClose={() => setOpen(false)} className="!max-w-4xl lg:!w-[90%] p-4">
+      <Modal isOpen={open} onClose={() => setOpen(false)} containerClassName="!z-[200]" className="!max-w-4xl lg:!w-[90%] p-4">
         <div className="flex items-center gap-3 pb-3 pr-12">
           <h3 className="text-base font-bold text-white">Comprobante</h3>
           <a href={url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-400 hover:underline">

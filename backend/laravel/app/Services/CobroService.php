@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
 class CobroService
 {
     // Listado: solo las columnas y relaciones que usa la tabla (ver CobroListResource)
-    private const COLUMNAS_LISTA = ['id', 'pedido_id', 'vendedor_id', 'monto', 'medio_pago', 'medio', 'tipo_cobro', 'estado', 'fecha_pago', 'pagado_at', 'created_at'];
+    private const COLUMNAS_LISTA = ['id', 'pedido_id', 'vendedor_id', 'monto', 'medio_pago', 'medio', 'tipo_cobro', 'estado', 'fecha_pago', 'pagado_at', 'created_at', 'comprobante_url'];
     private const RELACIONES_LISTA = ['pedido:id,codigo,cliente_id', 'pedido.cliente:id,nombre_cliente,nombre_empresa', 'vendedor:id,name'];
 
     // Detalle: lo que muestra el modal y necesita el formulario de edición (ver CobroResource)
