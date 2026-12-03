@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\MetricaController;
 use App\Http\Controllers\Api\UnidadesVendidasController;
 use App\Http\Controllers\Api\Admin\CobroController;
+use App\Http\Controllers\Api\Admin\TiendanubeCommandController;
 use App\Http\Controllers\Api\ProductoImagenController;
 use App\Http\Controllers\Api\PedidoImagenController;
 use App\Http\Controllers\Api\UserController;
@@ -65,6 +66,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('cobros/{cobro}', [CobroController::class, 'show']);
         Route::patch('cobros/{cobro}', [CobroController::class, 'update']);
         Route::patch('cobros/{cobro}/cancelar', [CobroController::class, 'cancel']);
+
+        // Comandos de integración Tiendanube (solo admin)
+        Route::get('comandos', [TiendanubeCommandController::class, 'index']);
+        Route::post('comandos/ejecutar', [TiendanubeCommandController::class, 'ejecutar']);
     });
 
     // ── Módulos de fábrica ──────────────────────────────
