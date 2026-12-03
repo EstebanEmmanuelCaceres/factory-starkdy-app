@@ -29,6 +29,7 @@ export interface DiscountValue {
 export interface PaymentValue {
     amount: number
     method: MedioPago
+    comprobanteUrl: string | null
 }
 
 function toLocalISODate(d: Date): string {
@@ -67,7 +68,7 @@ export function getDefaultOrderValues(): OrderFormValues {
         comment: '',
         lines: [],
         discount: { mode: 'monto', value: 0 },
-        payment: { amount: 0, method: 'transferencia' },
+        payment: { amount: 0, method: 'transferencia', comprobanteUrl: null },
         customTotal: null,
     }
 }

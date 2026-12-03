@@ -121,6 +121,7 @@ export const CreatePedidoModal = ({
   const [createdPedidoResult, setCreatedPedidoResult] = useState<Pedido | null>(null)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [uploadingComprobante, setUploadingComprobante] = useState(false)
 
   const methods = useForm<OrderFormValues>({ defaultValues: getDefaultOrderValues() })
   const { fields: lineFields, append: appendLine, remove: removeLine, update: updateLine } = useFieldArray({
@@ -213,6 +214,7 @@ export const CreatePedidoModal = ({
     setNeedsEmpresaWarning(false)
     setError('')
     setSubmitting(false)
+    setUploadingComprobante(false)
     setSelectedProduct(null)
     setEditingLineIndex(null)
     methods.reset(getDefaultOrderValues())
@@ -340,9 +342,9 @@ export const CreatePedidoModal = ({
         return {
           back: { label: 'Volver', onClick: () => setWizardStep('client_confirmation') },
           next: {
-            label: 'Continuar al resumen',
-            shortLabel: 'Continuar',
-            disabled: watchedLines.length === 0,
+            label: uploadingComprobante ? 'Subiendo comprobante…' : 'Continuar al resumen',
+            shortLabel: uploadingComprobante ? 'Subiendo…' : 'Continuar',
+            disabled: watchedLines.length === 0 || uploadingComprobante,
             onClick: methods.handleSubmit(() => {
               setError('')
               setWizardStep('order_summary')
@@ -1029,7 +1031,7 @@ export const CreatePedidoModal = ({
                     <p className="text-[13px] text-[#a8b3c8]">Buscalos por nombre o tocá uno del catálogo para configurarlo.</p>
                   </div>
                 )}
-                <InitialPaymentField />
+                <InitialPaymentField onUploadingChange={setUploadingComprobante} />
               </aside>
             </div>
           </>

@@ -248,6 +248,7 @@ class PedidoController extends Controller
             'codigo.unique' => 'El código del pedido ya existe.',
             'productos.*.id.exists' => 'Uno de los productos seleccionados no existe.',
             'productos.*.cantidad.min' => 'La cantidad de cada producto debe ser al menos 1.',
+            'comprobante_url_pago_inicial.url' => 'La URL del comprobante del pago inicial no es válida.',
         ];
 
         $validator = Validator::make($request->all(), [
@@ -276,6 +277,7 @@ class PedidoController extends Controller
             'monto_pago_inicial' => 'nullable|numeric|min:0',
             'medio_pago_inicial' => 'nullable|string|max:255',
             'observaciones_pago_inicial' => 'nullable|string|max:1000',
+            'comprobante_url_pago_inicial' => 'nullable|url|max:255',
             'productos' => 'nullable|array',
             'productos.*.id' => ['required', Rule::exists('productos', 'id')->whereNull('deleted_at')],
             'productos.*.cantidad' => 'required|integer|min:1',
@@ -387,6 +389,7 @@ class PedidoController extends Controller
                 'medio' => $medioPago,
                 'tipo_cobro' => $tipoCobro,
                 'observaciones' => $request->input('observaciones_pago_inicial') ?: 'Pago registrado al crear el pedido',
+                'comprobante_url' => $request->input('comprobante_url_pago_inicial') ?: null,
                 'fecha_pago' => now(),
                 'pagado_at' => now(),
                 'estado' => 'pagado',

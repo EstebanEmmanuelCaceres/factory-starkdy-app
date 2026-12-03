@@ -6,6 +6,7 @@ import { useModal } from '@/components/Modal/context/ModalContext'
 import { getCobro, type CobroDetail } from '@/lib/cobros'
 import { CobroEstadoBadge } from './CobroEstadoBadge'
 import { ComprobanteLink } from './ComprobanteLink'
+import { QuickComprobanteButton } from './QuickComprobanteButton'
 import { COBRO_DETAIL_MODAL_ID } from './modalIds'
 import { formatFechaCobro, formatMoney, medioPagoLabel, tipoCobroLabel } from './format'
 
@@ -15,6 +16,7 @@ interface CobroDetailModalProps {
   refreshKey: number
   onEdit: (cobro: CobroDetail) => void
   onCancel: (cobro: CobroDetail) => void
+  onComprobanteUpdated?: (cobro: CobroDetail) => void
 }
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -24,7 +26,7 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </div>
 )
 
-export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel }: CobroDetailModalProps) => {
+export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel, onComprobanteUpdated }: CobroDetailModalProps) => {
   const { isOpen } = useModal(COBRO_DETAIL_MODAL_ID)
   const [cobro, setCobro] = useState<CobroDetail | null>(null)
   const [error, setError] = useState('')
@@ -79,11 +81,42 @@ export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel }: Cobr
               <Row label="Vendedor">{cobro.vendedor?.name ?? '—'}</Row>
               <Row label="Registrado por">{cobro.registrado_por ?? '—'}</Row>
               {cobro.referencia_externa && <Row label="Referencia">{cobro.referencia_externa}</Row>}
-              {cobro.comprobante_url && (
-                <Row label="Comprobante">
-                  <ComprobanteLink url={cobro.comprobante_url} className="text-blue-400 hover:underline">Ver</ComprobanteLink>
-                </Row>
-              )}
+              <Row label="Comprobante">
+                {cobro.comprobante_url ? (
+                  <div className="inline-flex items-center gap-3">
+                    <ComprobanteLink url={cobro.comprobante_url} className="text-blue-400 hover:underline">
+                      Ver comprobante
+                    </ComprobanteLink>
+                    {!anulado && (
+                      <QuickComprobanteButton
+                        cobroId={cobro.id}
+                        label="Cambiar"
+                        className="text-xs font-semibold text-slate-400 hover:text-white"
+                        onUploaded={(updated) => {
+                          setError('')
+                          setCobro(updated)
+                          onComprobanteUpdated?.(updated)
+                        }}
+                        onError={setError}
+                      />
+                    )}
+                  </div>
+                ) : !anulado ? (
+                  <QuickComprobanteButton
+                    cobroId={cobro.id}
+                    label="Cargar comprobante"
+                    className="rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-blue-500 hover:text-white"
+                    onUploaded={(updated) => {
+                      setError('')
+                      setCobro(updated)
+                      onComprobanteUpdated?.(updated)
+                    }}
+                    onError={setError}
+                  />
+                ) : (
+                  <span className="text-slate-500">Sin comprobante</span>
+                )}
+              </Row>
             </dl>
 
             {cobro.observaciones && (

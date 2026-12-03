@@ -44,6 +44,7 @@ export interface CobroListItem {
   tipo_cobro: TipoCobro | null
   monto: number
   estado: CobroEstado
+  comprobante_url: string | null
 }
 
 /** Detalle de un cobro (GET /admin/cobros/{id} y respuestas de crear / editar / cancelar). */
