@@ -91,7 +91,7 @@ class PedidoController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
             ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
                 'pedidoOrigen:id,codigo',
@@ -1036,7 +1036,7 @@ class PedidoController extends Controller
             ], 403);
         }
 
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
             ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
                 'pedidoOrigen:id,codigo',

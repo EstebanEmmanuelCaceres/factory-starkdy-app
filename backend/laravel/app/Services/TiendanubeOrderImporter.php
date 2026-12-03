@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Log;
 class TiendanubeOrderImporter
 {
     public const ORIGEN = 'tiendanube';
+    private const DEFAULT_VENDEDOR_ID = 14;
 
     public function __construct(private readonly PedidoLineasService $lineasService)
     {
@@ -363,12 +364,16 @@ class TiendanubeOrderImporter
         return implode("\n\n", $partes);
     }
 
-    /** Vendedor/usuario al que se asocia el pedido: TIENDANUBE_USER_ID, o el primer admin. */
+    /** Vendedor/usuario al que se asocia el pedido: TIENDANUBE_USER_ID, vendedor por defecto (ID 14), o el primer admin. */
     private function usuarioResponsableId(): ?int
     {
         $configurado = config('services.tiendanube.user_id');
-        if ($configurado) {
+        if ($configurado && User::whereKey((int) $configurado)->exists()) {
             return (int) $configurado;
+        }
+
+        if (User::whereKey(self::DEFAULT_VENDEDOR_ID)->exists()) {
+            return self::DEFAULT_VENDEDOR_ID;
         }
 
         return (User::whereHas('role', fn ($q) => $q->where('slug', 'admin'))->first() ?? User::first())?->id;
