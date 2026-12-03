@@ -92,7 +92,7 @@ class PedidoController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
-            ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
+            ->withExists(['remito', 'guia']) // remito_exists y guia_exists: los botones dicen Generar o Cargar, o Descargar, según esto
             ->with([
                 'pedidoOrigen:id,codigo',
                 'cliente:id,nombre_empresa,nombre_cliente,telefono',
@@ -429,7 +429,7 @@ class PedidoController extends Controller
             'comentarios.imagenes:id,comentario_id,url',
             'pedidoOrigen:id,codigo',
             'reposiciones:id,codigo,pedido_origen_id,motivo_reposicion,created_at',
-        ])->withExists('remito')->find($id);
+        ])->withExists(['remito', 'guia'])->find($id);
 
         if (!$pedido) {
             return response()->json([
@@ -512,6 +512,7 @@ class PedidoController extends Controller
             'asignaciones' => 'nullable|array',
             'asignaciones.*.etapa_id' => 'nullable|integer',
             'asignaciones.*.user_id' => 'nullable|integer|exists:users,id',
+            'user_id' => 'sometimes|required|integer|exists:users,id',
         ], $messages);
 
         if ($validator->fails()) {
@@ -522,6 +523,14 @@ class PedidoController extends Controller
             ], 422);
         }
 
+        // Cambiar el vendedor del pedido es solo de admin
+        if ($request->has('user_id') && (int) $request->input('user_id') !== (int) $pedido->user_id && !$request->user()->isAdmin()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Solo un administrador puede cambiar el vendedor del pedido.'
+            ], 403);
+        }
+
         [$lineas, $errorLineas] = $this->lineasDelRequest($request);
         if ($errorLineas) {
             return $errorLineas;
@@ -530,7 +539,7 @@ class PedidoController extends Controller
         // Una reposición no cambia de precio, cliente ni código (lanza 422)
         $this->reposicionService->validarEdicion($pedido, $request->only(['precio', 'cliente_id', 'codigo']));
 
-        $updateData = $request->only(['cliente_id', 'codigo', 'estado', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'user_id', 'vendedor_id']);
+        $updateData = $request->only(['cliente_id', 'codigo', 'estado', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'user_id']);
         // 'descripcion' es un alias de 'comentario'
         $comentarioEnviado = $request->has('comentario') || $request->has('descripcion');
         if ($request->has('descripcion') && !$request->has('comentario')) {
@@ -544,11 +553,12 @@ class PedidoController extends Controller
                 $lineas ?? $this->lineasService->lineasActuales($pedido)
             );
         }
-        if (isset($updateData['vendedor_id']) && !isset($updateData['user_id'])) {
-            $updateData['user_id'] = $updateData['vendedor_id'];
-            unset($updateData['vendedor_id']);
-        }
         $pedido->update($updateData);
+
+        // Los cobros del pedido pasan al nuevo vendedor (después se puede ajustar alguno puntual desde Cobros)
+        if ($pedido->wasChanged('user_id')) {
+            $pedido->pagos()->update(['vendedor_id' => $pedido->user_id]);
+        }
 
         if ($lineas !== null) {
             $this->lineasService->sincronizar($pedido, $lineas);

@@ -16,7 +16,7 @@ import { topologicalSortEtapas, type Etapa } from '@/lib/entities/etapas'
 import ProgressBar from '@/components/ProgressBar'
 import { fetchResponsablesEtapas, assignTask, etapasDesdeTareas, type ResponsableEtapa } from '@/lib/responsable_etapas'
 import { completeOperarioTask, uncompleteOperarioTask, startOperarioTask, cancelOperarioTask } from '@/lib/operario_tasks'
-import { getStoredUser } from '@/lib/auth'
+import { getStoredUser, fetchUsers, type User } from '@/lib/auth'
 import SubtitleH2 from './Titles/SubtitleH2'
 import SelectStatus from './SelectFilter/SelectStatus'
 import { PEDIDO_STATE_OPTIONS } from '@/lib/order-status'
@@ -25,6 +25,7 @@ import ClientDetailModal, { CLIENT_DETAIL_MODAL_ID } from '@/components/ClientDe
 import ImageLightbox, { type LightboxImage } from '@/components/ImageLightbox'
 import BotonReponer from '@/components/Reposicion/BotonReponer'
 import BotonRemito from '@/components/Remito/BotonRemito'
+import BotonGuia from '@/components/Guia/BotonGuia'
 
 const PEDIDO_DETAIL_MODAL_ID = 'pedido-detail'
 
@@ -80,6 +81,8 @@ export default function PedidoDetailModal({
   const [completingTaskId, setCompletingTaskId] = useState<number | null>(null)
   const [completingProductId, setCompletingProductId] = useState<number | null>(null)
   const [regeneratingProductId, setRegeneratingProductId] = useState<number | null>(null)
+  const [vendedores, setVendedores] = useState<User[]>([])
+  const [cambiandoVendedor, setCambiandoVendedor] = useState(false)
   const [coverIndex, setCoverIndex] = useState(0)
   const [isLightboxOpen, setIsLightboxOpen] = useState(false)
 
@@ -189,6 +192,29 @@ export default function PedidoDetailModal({
       showNotification('Estado del pedido actualizado correctamente')
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al actualizar el estado')
+    }
+  }
+
+  // Lista de vendedores, se pide recién cuando el admin abre el selector
+  const cargarVendedores = () => {
+    if (vendedores.length > 0) return
+    fetchUsers()
+      .then((users) => setVendedores(users.filter((u) => u.role === 'vendedor')))
+      .catch(() => setError('No se pudo cargar la lista de vendedores'))
+  }
+
+  const handleCambiarVendedor = async (userId: number) => {
+    if (!userId || userId === currentPedido.user_id) return
+    try {
+      setError('')
+      setCambiandoVendedor(true)
+      const updated = await updatePedido(currentPedido.id, { user_id: userId })
+      actualizarPedidoLocal({ user_id: updated.user_id, user: updated.user })
+      showNotification('Vendedor del pedido actualizado')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al cambiar el vendedor')
+    } finally {
+      setCambiandoVendedor(false)
     }
   }
 
@@ -674,9 +700,28 @@ export default function PedidoDetailModal({
 
                 <p className="text-xs text-slate-400">
                   Vendedor:{' '}
-                  <span className="text-slate-200 font-bold">
-                    {currentPedido.user?.name || 'Sin asignar'}
-                  </span>
+                  {isAdmin ? (
+                    <select
+                      value={currentPedido.user_id ?? ''}
+                      onFocus={cargarVendedores}
+                      onChange={(e) => handleCambiarVendedor(Number(e.target.value))}
+                      disabled={cambiandoVendedor}
+                      title="Cambiar el vendedor del pedido"
+                      className="bg-slate-900 border border-slate-750 hover:border-teal-500/50 text-slate-200 font-bold text-xs rounded-lg px-2 py-1 max-w-[180px] disabled:opacity-50 cursor-pointer"
+                    >
+                      {/* Antes de cargar la lista solo está el vendedor actual */}
+                      {!vendedores.some((v) => v.id === currentPedido.user_id) && (
+                        <option value={currentPedido.user_id ?? ''}>{currentPedido.user?.name || 'Sin asignar'}</option>
+                      )}
+                      {vendedores.map((v) => (
+                        <option key={v.id} value={v.id}>{v.name}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-slate-200 font-bold">
+                      {currentPedido.user?.name || 'Sin asignar'}
+                    </span>
+                  )}
                 </p>
 
                 <p className="text-xs text-slate-400">
@@ -720,6 +765,18 @@ export default function PedidoDetailModal({
                   if (onUpdatePedido) onUpdatePedido(actualizado)
                   showNotification('✓ Remito generado')
                 }}
+                onError={setError}
+              />
+              {/* Guía de envío en PDF: cargar/reemplazar/quitar admin y encargado; descargar quien tiene acceso al pedido */}
+              <BotonGuia
+                pedido={currentPedido}
+                variante="detalle"
+                onCambio={(_, tieneGuia) => {
+                  const actualizado = { ...currentPedido, guia_exists: tieneGuia }
+                  setCurrentPedido(actualizado)
+                  if (onUpdatePedido) onUpdatePedido(actualizado)
+                }}
+                onMensaje={(mensaje) => showNotification(`✓ ${mensaje}`)}
                 onError={setError}
               />
               {onOpenEdit && isAuthorizedRole && !isOperario && (

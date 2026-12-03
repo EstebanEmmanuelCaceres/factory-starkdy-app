@@ -44,6 +44,7 @@ import { CreatePedidoModal } from '@/components/CreatePedidoModal'
 import { ReposicionModal, REPOSICION_MODAL_ID } from '@/components/Reposicion/ReposicionModal'
 import BotonReponer from '@/components/Reposicion/BotonReponer'
 import BotonRemito from '@/components/Remito/BotonRemito'
+import BotonGuia from '@/components/Guia/BotonGuia'
 import ReposicionBadge from '@/components/Reposicion/ReposicionBadge'
 import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLineaResumen'
 import { useModalContext } from '@/components/Modal/context/ModalContext'
@@ -432,6 +433,11 @@ export default function PedidosPage() {
   const handleRemitoGenerado = (pedidoId: number) => {
     setPedidos((prev) => prev.map((p) => (p.id === pedidoId ? { ...p, remito_exists: true } : p)))
     showNotification('Remito generado correctamente')
+  }
+
+  // Tras cargar, reemplazar o quitar la guía, el botón del pedido cambia sin recargar la lista
+  const handleGuiaCambio = (pedidoId: number, tieneGuia: boolean) => {
+    setPedidos((prev) => prev.map((p) => (p.id === pedidoId ? { ...p, guia_exists: tieneGuia } : p)))
   }
 
   const handleReponer = (pedido: Pedido) => {
@@ -1509,6 +1515,7 @@ export default function PedidosPage() {
                         </button>
                         <BotonReponer pedido={pedido} onClick={handleReponer} />
                         <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} />
+                        <BotonGuia pedido={pedido} onCambio={handleGuiaCambio} onMensaje={showNotification} onError={setError} />
                         {!isOperario && (
                           <button
                             onClick={() => handleDelete(pedido.id)}
@@ -1731,6 +1738,7 @@ export default function PedidosPage() {
                               </button>
                               <BotonReponer pedido={pedido} onClick={handleReponer} variante="icono" />
                               <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} variante="icono" />
+                              <BotonGuia pedido={pedido} onCambio={handleGuiaCambio} onMensaje={showNotification} onError={setError} variante="icono" />
                               {!isOperario && (
                                 <button
                                   onClick={() => handleDelete(pedido.id)}

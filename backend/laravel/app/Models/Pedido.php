@@ -166,6 +166,14 @@ class Pedido extends Model
     }
 
     /**
+     * Guía de envío en PDF cargada en el pedido (una por pedido). Para saber si existe usar withExists('guia').
+     */
+    public function guia(): HasOne
+    {
+        return $this->hasOne(Guia::class, 'pedido_id');
+    }
+
+    /**
      * Remito en PDF ya generado (uno por pedido). Para saber si existe usar withExists('remito').
      */
     public function remito(): HasOne
