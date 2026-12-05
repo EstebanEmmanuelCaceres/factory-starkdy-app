@@ -115,6 +115,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // ── Clientes ──────────────────────────────────────────────────
     Route::get('clientes', [ClienteController::class, 'index']);
     Route::post('clientes', [ClienteController::class, 'store']);
+    // 'saldos-pendientes' va antes de {id} para que no se tome como un id
+    Route::get('clientes/saldos-pendientes', [ClienteController::class, 'saldosPendientes']);
     Route::get('clientes/{id}', [ClienteController::class, 'show']);
     Route::patch('clientes/{id}', [ClienteController::class, 'update']);
     Route::delete('clientes/{id}', [ClienteController::class, 'destroy']);

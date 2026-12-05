@@ -93,7 +93,7 @@ const NAV_SECTIONS = [
       { id: 'usuarios', label: 'Usuarios', href: '/dashboard/usuarios', Icon: Icons.users, available: true, roles: ['admin'] },
       { id: 'cobros', label: 'Cobros', href: '/dashboard/cobros', Icon: Icons.saldos, available: true, roles: ['admin'] },
       { id: 'comandos', label: 'Comandos', href: '/dashboard/comandos', Icon: Icons.comandos, available: true, roles: ['admin'] },
-      { id: 'saldos', label: 'Saldos Pendientes', href: '/dashboard/saldos', Icon: Icons.saldos, available: true, roles: ['vendedor', 'disenador', 'disenadora'] },
+      { id: 'saldos', label: 'Saldos Pendientes', href: '/dashboard/saldos', Icon: Icons.saldos, available: true, roles: ['vendedor', 'admin', 'encargado', 'supervisor'] },
       { id: 'tareas', label: 'Mis Tareas', href: '/dashboard/tareas', Icon: Icons.orders, available: true, roles: ['operario', 'operator', 'admin', 'supervisor', 'encargado', 'disenador', 'disenadora'] },
       { id: 'historial', label: 'Historial de Producción', href: '/dashboard/historial', Icon: Icons.orders, available: true, roles: ['operario', 'operator', 'admin', 'supervisor', 'encargado', 'disenador', 'disenadora'] }
     ]

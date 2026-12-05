@@ -216,6 +216,14 @@ class Pedido extends Model
     }
 
     /**
+     * Scope: pedidos cuyo último estado no es 'cancelado'.
+     */
+    public function scopeNoCancelados(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('ultimoEstado', fn(Builder $q) => $q->where('estado', 'cancelado'));
+    }
+
+    /**
      * Scope: pedidos cuyo último estado es 'en_progreso'.
      */
     public function scopeEnProgreso(Builder $query): Builder

@@ -84,3 +84,73 @@ export async function clientesWithPedidos(filters?: { search?: string }): Promis
   const { data } = await api.get<{ status: string; data: Cliente[] }>(`/clientes-with-pedidos`, { params: filters })
   return data.data
 }
+
+export type SaldosPendientesOrdenarPor =
+  | 'saldo_pendiente'
+  | 'total_pedidos'
+  | 'total_pagado'
+  | 'porcentaje_pagado'
+  | 'nombre_cliente'
+  | 'nombre_empresa'
+  | 'ultimo_pedido'
+
+export interface PagoSaldoPendiente {
+  id: number
+  pedido_id: number
+  pedido_codigo: string
+  monto: number
+  tipo_cobro: string
+  medio_pago: string
+  vendedor_nombre: string
+  observaciones: string | null
+  fecha_pago: string | null
+}
+
+export interface ClienteSaldoPendiente {
+  id: number
+  nombre_cliente: string
+  nombre_empresa: string
+  email: string | null
+  telefono: string | null
+  total_pedidos: number
+  total_pagado: number
+  saldo_pendiente: number
+  porcentaje_pagado: number
+  cantidad_pedidos: number
+  cantidad_pedidos_pendientes: number
+  ultimo_pedido_at: string | null
+  pagos: PagoSaldoPendiente[]
+}
+
+export interface SaldosPendientesResumen {
+  total_clientes: number
+  total_pedidos: number
+  total_pagado: number
+  total_saldo_pendiente: number
+}
+
+export interface SaldosPendientesFilters {
+  search?: string
+  ordenar_por?: SaldosPendientesOrdenarPor
+  direccion?: 'asc' | 'desc'
+}
+
+export async function fetchSaldosPendientes(
+  filters?: SaldosPendientesFilters
+): Promise<{ data: ClienteSaldoPendiente[]; resumen: SaldosPendientesResumen }> {
+  const { data } = await api.get<{
+    status: string
+    data: ClienteSaldoPendiente[]
+    meta: { resumen: SaldosPendientesResumen }
+  }>('/clientes/saldos-pendientes', { params: filters })
+
+  return {
+    data: data.data,
+    resumen: data.meta?.resumen ?? {
+      total_clientes: data.data.length,
+      total_pedidos: 0,
+      total_pagado: 0,
+      total_saldo_pendiente: 0,
+    },
+  }
+}
