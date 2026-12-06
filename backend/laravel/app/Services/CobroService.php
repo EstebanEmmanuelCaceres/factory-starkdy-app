@@ -20,6 +20,11 @@ use Illuminate\Support\Facades\DB;
  */
 class CobroService
 {
+    public function __construct(
+        private readonly NotificacionService $notificacionService
+    ) {
+    }
+
     // Listado: solo las columnas y relaciones que usa la tabla (ver CobroListResource)
     private const COLUMNAS_LISTA = ['id', 'pedido_id', 'vendedor_id', 'monto', 'medio_pago', 'medio', 'tipo_cobro', 'estado', 'fecha_pago', 'pagado_at', 'created_at', 'comprobante_url'];
     private const RELACIONES_LISTA = ['pedido:id,codigo,cliente_id', 'pedido.cliente:id,nombre_cliente,nombre_empresa', 'vendedor:id,name'];
@@ -165,7 +170,7 @@ class CobroService
 
     public function crear(array $datos): Pago
     {
-        return DB::transaction(function () use ($datos) {
+        [$cobro, $pedido, $usuarioId] = DB::transaction(function () use ($datos) {
             // Lock del pedido para que dos cobros simultáneos no superen el saldo
             $pedido = Pedido::lockForUpdate()->findOrFail($datos['pedido_id']);
 
@@ -191,8 +196,12 @@ class CobroService
                 'vendedor_id' => $datos['vendedor_id'] ?? $pedido->user_id ?? $usuarioId,
             ]);
 
-            return $this->obtener($cobro);
+            return [$this->obtener($cobro), $pedido, $usuarioId];
         });
+
+        $this->notificacionService->notificarCobroRegistrado($cobro, $pedido, $usuarioId);
+
+        return $cobro;
     }
 
     public function actualizar(Pago $cobro, array $datos): Pago
