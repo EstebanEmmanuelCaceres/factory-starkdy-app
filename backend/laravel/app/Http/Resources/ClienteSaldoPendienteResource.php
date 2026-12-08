@@ -17,6 +17,7 @@ class ClienteSaldoPendienteResource extends JsonResource
     public function toArray(Request $request): array
     {
         $item = (array) $this->resource;
+        $pedidos = $item['pedidos'] ?? [];
         $pagos = $item['pagos'] ?? [];
 
         return [
@@ -32,7 +33,26 @@ class ClienteSaldoPendienteResource extends JsonResource
             'cantidad_pedidos' => (int) ($item['cantidad_pedidos'] ?? 0),
             'cantidad_pedidos_pendientes' => (int) ($item['cantidad_pedidos_pendientes'] ?? 0),
             'ultimo_pedido_at' => $this->formatearFecha($item['ultimo_pedido_at'] ?? null),
+            'ultima_finalizacion_at' => $this->formatearFecha($item['ultima_finalizacion_at'] ?? null),
+            'pedidos' => array_map(fn (object $pedido) => $this->formatearPedido($pedido), $pedidos),
             'pagos' => array_map(fn (object $pago) => $this->formatearPago($pago), $pagos),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatearPedido(object $pedido): array
+    {
+        return [
+            'id' => (int) $pedido->id,
+            'codigo' => (string) ($pedido->codigo ?: "Pedido #{$pedido->id}"),
+            'estado' => (string) ($pedido->estado ?? 'pendiente'),
+            'precio' => round((float) ($pedido->precio ?? 0), 2),
+            'monto_pagado' => round((float) ($pedido->monto_pagado ?? 0), 2),
+            'saldo_pendiente' => round((float) ($pedido->saldo_pendiente ?? 0), 2),
+            'created_at' => $this->formatearFecha($pedido->created_at ?? null),
+            'fecha_finalizacion' => $this->formatearFecha($pedido->fecha_finalizacion ?? null),
         ];
     }
 

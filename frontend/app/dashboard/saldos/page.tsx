@@ -1,25 +1,101 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import RoleGuard from '@/components/RoleGuard'
-import Modal from '@/components/Modal'
+import { Modal } from '@/components/Modal/Modal'
+import { useModal } from '@/components/Modal/context/ModalContext'
+import PedidoDetailModal from '@/components/PedidoDetailModal'
+import { getStoredUser } from '@/lib/auth'
+import { getPedido, type Pedido } from '@/lib/pedidos'
+import { PEDIDO_STATE_LABELS } from '@/lib/order-status'
 import {
   fetchSaldosPendientes,
   type ClienteSaldoPendiente,
   type PagoSaldoPendiente,
+  type PedidoSaldoPendiente,
   type SaldosPendientesOrdenarPor,
   type SaldosPendientesResumen,
 } from '@/lib/clientes'
 
+const SALDOS_HISTORY_MODAL_ID = 'saldos-history'
+
 const ORDENAR_OPCIONES: { value: SaldosPendientesOrdenarPor; label: string }[] = [
   { value: 'saldo_pendiente', label: 'Saldo pendiente' },
+  { value: 'ultimo_pedido', label: 'Fecha creación' },
+  { value: 'ultima_finalizacion', label: 'Fecha finalización' },
   { value: 'total_pedidos', label: 'Total pedidos' },
   { value: 'total_pagado', label: 'Total pagado' },
   { value: 'porcentaje_pagado', label: '% cobrado' },
-  { value: 'ultimo_pedido', label: 'Último pedido' },
   { value: 'nombre_empresa', label: 'Empresa' },
   { value: 'nombre_cliente', label: 'Nombre cliente' },
 ]
+
+function formatDate(dateStr: string | null): string {
+  if (!dateStr) return '—'
+  const isoStr = dateStr.includes(' ') && !dateStr.includes('T') ? dateStr.replace(' ', 'T') : dateStr
+  const d = new Date(isoStr)
+  return isNaN(d.getTime()) ? dateStr : d.toLocaleDateString('es-AR')
+}
+
+function formatCurrency(amount: number): string {
+  return `$ ${amount.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function estadoLabel(estado: string): string {
+  return (PEDIDO_STATE_LABELS as Record<string, string>)[estado] ?? estado
+}
+
+function estadoBadgeClass(estado: string): string {
+  if (estado === 'enviado' || estado === 'enviado_faltante') {
+    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+  }
+  if (estado === 'completado') {
+    return 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+  }
+  if (estado === 'en_progreso') {
+    return 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+  }
+  return 'bg-slate-800 text-slate-300 border-slate-700'
+}
+
+function compareNullableDates(a: string | null, b: string | null, dir: 'asc' | 'desc'): number {
+  if (!a && !b) return 0
+  if (!a) return 1
+  if (!b) return -1
+  const diff = new Date(a).getTime() - new Date(b).getTime()
+  return dir === 'asc' ? diff : -diff
+}
+
+function SortableTh({
+  label,
+  active,
+  direction,
+  onClick,
+  align = 'left',
+}: {
+  label: string
+  active: boolean
+  direction: 'asc' | 'desc'
+  onClick: () => void
+  align?: 'left' | 'right'
+}) {
+  return (
+    <th className={`px-4 py-3 select-none ${align === 'right' ? 'text-right' : 'text-left'}`}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={`inline-flex items-center gap-1 uppercase tracking-wider font-semibold transition cursor-pointer ${
+          active ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <span>{label}</span>
+        <span className="text-[10px] leading-none">
+          {active ? (direction === 'asc' ? '▲' : '▼') : '⇅'}
+        </span>
+      </button>
+    </th>
+  )
+}
 
 function SaldosContent() {
   const [clientes, setClientes] = useState<ClienteSaldoPendiente[]>([])
@@ -37,9 +113,24 @@ function SaldosContent() {
   const [direccion, setDireccion] = useState<'asc' | 'desc'>('desc')
   const [expandedClienteId, setExpandedClienteId] = useState<number | null>(null)
 
-  // Modal de Historial Completo / Pagos Anteriores
-  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false)
+  // Orden local por fecha dentro del desplegable (pedidos y cobros)
+  const [pedidosSort, setPedidosSort] = useState<{ field: 'created_at' | 'fecha_finalizacion'; dir: 'asc' | 'desc' }>({
+    field: 'created_at',
+    dir: 'desc',
+  })
+  const [pagosSortDir, setPagosSortDir] = useState<'asc' | 'desc'>('desc')
+
+  // Modal de historial (usa ModalContext de components/Modal)
+  const historyModal = useModal(SALDOS_HISTORY_MODAL_ID)
   const [selectedClienteForHistory, setSelectedClienteForHistory] = useState<ClienteSaldoPendiente | null>(null)
+
+  // Modal de detalle de pedido (usa PedidoDetailModal -> ModalContext)
+  const [selectedPedido, setSelectedPedido] = useState<Pedido | null>(null)
+  const [loadingPedidoId, setLoadingPedidoId] = useState<number | null>(null)
+
+  const currentUser = getStoredUser()
+  const isVendedor = currentUser?.role === 'vendedor'
+  const canEditPedido = ['admin', 'encargado', 'supervisor'].includes(currentUser?.role ?? '')
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300)
@@ -58,8 +149,7 @@ function SaldosContent() {
       setClientes(response.data)
       setResumen(response.resumen)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al cargar los saldos'
-      setError(message)
+      setError(err instanceof Error ? err.message : 'Error al cargar los saldos')
     } finally {
       setLoading(false)
     }
@@ -69,30 +159,69 @@ function SaldosContent() {
     loadData()
   }, [loadData])
 
-  const formatTransactionDate = (dateStr: string | null) => {
-    if (!dateStr) return '-'
-    const isoStr = dateStr.includes(' ') && !dateStr.includes('T') ? dateStr.replace(' ', 'T') : dateStr
-    const d = new Date(isoStr)
-    if (isNaN(d.getTime())) return dateStr
-    return d.toLocaleDateString('es-AR')
+  const handleSortColumn = (campo: SaldosPendientesOrdenarPor) => {
+    if (ordenarPor === campo) {
+      setDireccion((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+    } else {
+      setOrdenarPor(campo)
+      setDireccion('desc')
+    }
   }
 
-  const formatCurrency = (amount: number) => {
-    return `$ ${amount.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const handleTogglePedidosSort = (field: 'created_at' | 'fecha_finalizacion') => {
+    setPedidosSort((prev) =>
+      prev.field === field
+        ? { field, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
+        : { field, dir: 'desc' }
+    )
   }
+
+  const handleOpenPedidoModal = async (pedidoId: number) => {
+    if (loadingPedidoId !== null) return
+    setLoadingPedidoId(pedidoId)
+    try {
+      const fullPedido = await getPedido(pedidoId)
+      setSelectedPedido(fullPedido)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el detalle del pedido')
+    } finally {
+      setLoadingPedidoId(null)
+    }
+  }
+
+  const handleOpenHistoryModal = (cliente: ClienteSaldoPendiente) => {
+    setSelectedClienteForHistory(cliente)
+    historyModal.open()
+  }
+
+  const sortPedidos = (pedidos: PedidoSaldoPendiente[]) =>
+    [...pedidos].sort((a, b) =>
+      compareNullableDates(a[pedidosSort.field], b[pedidosSort.field], pedidosSort.dir)
+    )
+
+  const sortPagos = (pagos: PagoSaldoPendiente[]) =>
+    [...pagos].sort((a, b) => compareNullableDates(a.fecha_pago, b.fecha_pago, pagosSortDir))
 
   const renderPagoRow = (pago: PagoSaldoPendiente, compact: boolean) => {
     const py = compact ? 'py-2.5' : 'py-3'
     return (
       <tr key={`pago-${pago.id}`} className="hover:bg-slate-900/30">
-        <td className={`px-4 ${py} font-mono text-slate-400`}>
-          {formatTransactionDate(pago.fecha_pago)}
+        <td className={`px-4 ${py} font-mono text-slate-400 whitespace-nowrap`}>
+          {formatDate(pago.fecha_pago)}
         </td>
-        <td className={`px-4 ${py}`}>
+        <td className={`px-4 ${py} whitespace-nowrap`}>
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
             Cobro
           </span>
-          <span className="ml-2 font-semibold text-slate-200">{pago.pedido_codigo}</span>
+          <button
+            type="button"
+            onClick={() => handleOpenPedidoModal(pago.pedido_id)}
+            disabled={loadingPedidoId === pago.pedido_id}
+            className="ml-2 font-semibold text-blue-400 hover:text-blue-300 hover:underline transition cursor-pointer disabled:opacity-50"
+            title={`Ver detalle del pedido ${pago.pedido_codigo}`}
+          >
+            {pago.pedido_codigo}
+          </button>
         </td>
         <td className={`px-4 ${py}`}>
           <div className="font-medium text-slate-300">
@@ -108,7 +237,7 @@ function SaldosContent() {
             <span className="text-[10px] block text-slate-500">Por: {pago.vendedor_nombre}</span>
           </div>
         </td>
-        <td className={`px-4 ${py} text-right font-bold font-mono text-emerald-400`}>
+        <td className={`px-4 ${py} text-right font-bold font-mono text-emerald-400 whitespace-nowrap`}>
           - {formatCurrency(pago.monto)}
         </td>
       </tr>
@@ -161,9 +290,9 @@ function SaldosContent() {
               type="button"
               onClick={() => setDireccion((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
               className="px-3 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-lg text-xs font-semibold text-slate-200 transition whitespace-nowrap"
-              title={direccion === 'desc' ? 'Orden descendente (mayor a menor)' : 'Orden ascendente (menor a mayor)'}
+              title={direccion === 'desc' ? 'Orden descendente' : 'Orden ascendente'}
             >
-              {direccion === 'desc' ? '↓ Mayor a menor' : '↑ Menor a mayor'}
+              {direccion === 'desc' ? '↓ Desc' : '↑ Asc'}
             </button>
           </div>
         </div>
@@ -185,10 +314,10 @@ function SaldosContent() {
         )}
       </div>
 
-      {/* Listado de Clientes y Saldos */}
+      {/* Tabla principal de Clientes y Saldos Pendientes */}
       {loading ? (
         <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
-          <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent"></div>
+          <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent" />
           <span className="text-sm">Cargando saldos...</span>
         </div>
       ) : error ? (
@@ -201,145 +330,342 @@ function SaldosContent() {
           <span className="text-sm font-medium text-slate-400">No se encontraron saldos pendientes para mostrar</span>
         </div>
       ) : (
-        <div className="space-y-4">
-          {clientes.map((c) => {
-            const isExpanded = expandedClienteId === c.id
-            const pct = Math.min(100, Math.round(c.porcentaje_pagado))
-            const barColor = pct <= 10 ? 'bg-rose-500' : pct <= 50 ? 'bg-amber-500' : 'bg-emerald-500'
+        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-md">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 bg-slate-950/90 text-[11px]">
+                  <SortableTh
+                    label="Cliente / Empresa"
+                    active={ordenarPor === 'nombre_empresa' || ordenarPor === 'nombre_cliente'}
+                    direction={direccion}
+                    onClick={() => handleSortColumn('nombre_empresa')}
+                  />
+                  <SortableTh
+                    label="Creación"
+                    active={ordenarPor === 'ultimo_pedido'}
+                    direction={direccion}
+                    onClick={() => handleSortColumn('ultimo_pedido')}
+                  />
+                  <SortableTh
+                    label="Finalización"
+                    active={ordenarPor === 'ultima_finalizacion'}
+                    direction={direccion}
+                    onClick={() => handleSortColumn('ultima_finalizacion')}
+                  />
+                  <SortableTh
+                    label="Total Pedidos"
+                    active={ordenarPor === 'total_pedidos'}
+                    direction={direccion}
+                    onClick={() => handleSortColumn('total_pedidos')}
+                    align="right"
+                  />
+                  <SortableTh
+                    label="Total Pagado"
+                    active={ordenarPor === 'total_pagado'}
+                    direction={direccion}
+                    onClick={() => handleSortColumn('total_pagado')}
+                    align="right"
+                  />
+                  <SortableTh
+                    label="Saldo Pendiente"
+                    active={ordenarPor === 'saldo_pendiente'}
+                    direction={direccion}
+                    onClick={() => handleSortColumn('saldo_pendiente')}
+                    align="right"
+                  />
+                  <th className="px-4 py-3 text-right uppercase tracking-wider font-semibold text-slate-400">
+                    Pedido
+                  </th>
+                </tr>
+              </thead>
 
-            return (
-              <div
-                key={c.id}
-                className={`bg-slate-900 border transition-all duration-200 rounded-xl overflow-hidden shadow-md ${
-                  isExpanded ? 'border-blue-500/50 ring-1 ring-blue-500/30' : 'border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                {/* Cabecera / Ficha Resumen */}
-                <div
-                  onClick={() => setExpandedClienteId(isExpanded ? null : c.id)}
-                  className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 cursor-pointer select-none"
-                >
-                  <div className="flex-grow">
-                    <span className="text-xs font-bold uppercase tracking-wider text-blue-400 block mb-0.5">
-                      {c.nombre_empresa || 'Empresa no especificada'}
-                    </span>
-                    <h3 className="text-base font-bold text-white leading-tight">
-                      {c.nombre_cliente || 'Cliente sin nombre'}
-                    </h3>
-                    {c.email && (
-                      <span className="text-xs text-slate-400 block mt-1">
-                        ✉️ {c.email}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Fichas de saldos */}
-                  <div className="flex flex-col gap-2">
-                    <div className="grid grid-cols-3 gap-4 md:gap-8 bg-slate-950/40 p-3 rounded-lg border border-slate-800/70">
-                      <div>
-                        <span className="text-[10px] text-slate-500 uppercase font-semibold block mb-0.5">Total Pedidos</span>
-                        <span className="text-xs md:text-sm font-bold text-white">{formatCurrency(c.total_pedidos)}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-500 uppercase font-semibold block mb-0.5">Total Pagado</span>
-                        <span className="text-xs md:text-sm font-bold text-emerald-400">{formatCurrency(c.total_pagado)}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-500 uppercase font-semibold block mb-0.5">Saldo Pendiente</span>
-                        <span className="text-xs md:text-sm font-bold text-amber-500">
-                          {formatCurrency(c.saldo_pendiente)}
-                        </span>
-                      </div>
-                    </div>
-                    {/* Barra de progreso de pago del cliente */}
-                    {c.total_pedidos > 0 && (
-                      <div className="px-1">
-                        <div className="flex justify-between text-[9px] font-semibold text-slate-400 mb-1">
-                          <span>Cobrado</span>
-                          <span>{pct}%</span>
-                        </div>
-                        <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                          <div
-                            className={`h-1.5 rounded-full transition-all duration-300 ${barColor}`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Indicador de Despliegue */}
-                  <div className="flex items-center justify-end md:justify-center w-6">
-                    <span className={`text-slate-500 text-xs transition-transform duration-200 transform ${isExpanded ? 'rotate-180' : ''}`}>
-                      ▼
-                    </span>
-                  </div>
-                </div>
-
-                {/* Historial Desplegable de Saldos */}
-                {isExpanded && (() => {
-                  const history = c.pagos
-                  const displayedHistory = history.slice(0, 5)
+              <tbody className="divide-y divide-slate-800/80">
+                {clientes.map((c) => {
+                  const isExpanded = expandedClienteId === c.id
+                  const pct = Math.min(100, Math.round(c.porcentaje_pagado))
+                  const barColor = pct <= 10 ? 'bg-rose-500' : pct <= 50 ? 'bg-amber-500' : 'bg-emerald-500'
+                  const pedidoPrincipal = c.pedidos[0] ?? null
+                  const pedidoFinalizado = c.pedidos.find((p) => p.fecha_finalizacion !== null) ?? null
 
                   return (
-                    <div className="border-t border-slate-800 bg-slate-950/30 p-5 space-y-4 animate-in fade-in slide-in-from-top-2 duration-200 text-left">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
-                          Últimos Movimientos del Saldo ({displayedHistory.length} de {history.length})
-                        </h4>
-                      </div>
-
-                      {history.length === 0 ? (
-                        <p className="text-xs text-slate-500 italic">Este cliente no registra cobros todavía.</p>
-                      ) : (
-                        <>
-                          <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/50">
-                            <table className="w-full text-left border-collapse text-xs">
-                              <thead>
-                                <tr className="border-b border-slate-800 bg-slate-950 text-slate-400 font-semibold uppercase tracking-wider">
-                                  <th className="px-4 py-3">Fecha</th>
-                                  <th className="px-4 py-3">Tipo / Ref</th>
-                                  <th className="px-4 py-3">Detalle</th>
-                                  <th className="px-4 py-3">Medio / Registrador</th>
-                                  <th className="px-4 py-3 text-right">Importe</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-800/70 text-slate-300">
-                                {displayedHistory.map((pago) => renderPagoRow(pago, true))}
-                              </tbody>
-                            </table>
+                    <Fragment key={c.id}>
+                      <tr
+                        onClick={() => setExpandedClienteId(isExpanded ? null : c.id)}
+                        className={`cursor-pointer transition ${
+                          isExpanded ? 'bg-blue-500/5' : 'hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="px-4 py-3.5">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
+                            {c.nombre_empresa || 'Empresa no especificada'}
                           </div>
+                          <div className="text-sm font-bold text-white leading-tight mt-0.5">
+                            {c.nombre_cliente || 'Cliente sin nombre'}
+                          </div>
+                          {c.email && (
+                            <div className="text-[11px] text-slate-400 mt-0.5">✉️ {c.email}</div>
+                          )}
+                        </td>
 
-                          {history.length > 5 && (
-                            <div className="flex justify-center pt-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedClienteForHistory(c)
-                                  setIsHistoryModalOpen(true)
-                                }}
-                                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 font-semibold text-xs rounded-lg transition"
-                              >
-                                Ver historial completo / Pagos anteriores ➔
-                              </button>
+                        <td className="px-4 py-3.5 font-mono text-slate-300 whitespace-nowrap">
+                          <div>{formatDate(c.ultimo_pedido_at)}</div>
+                          {pedidoPrincipal && (
+                            <span className="text-[10px] text-slate-500">
+                              {pedidoPrincipal.codigo}
+                              {c.cantidad_pedidos > 1 ? ` (+${c.cantidad_pedidos - 1})` : ''}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 font-mono whitespace-nowrap">
+                          {c.ultima_finalizacion_at ? (
+                            <div>
+                              <span className="text-slate-200">{formatDate(c.ultima_finalizacion_at)}</span>
+                              {pedidoFinalizado && (
+                                <span
+                                  className={`block w-fit mt-1 px-1.5 py-0.5 rounded border text-[9px] font-sans font-semibold uppercase ${estadoBadgeClass(
+                                    pedidoFinalizado.estado
+                                  )}`}
+                                >
+                                  {estadoLabel(pedidoFinalizado.estado)}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right font-mono font-bold text-white whitespace-nowrap">
+                          {formatCurrency(c.total_pedidos)}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="font-mono font-bold text-emerald-400">
+                            {formatCurrency(c.total_pagado)}
+                          </div>
+                          {c.total_pedidos > 0 && (
+                            <div className="mt-1.5 ml-auto w-24">
+                              <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                                <div
+                                  className={`h-1.5 rounded-full ${barColor}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="text-[9px] text-slate-400">{pct}%</span>
                             </div>
                           )}
-                        </>
-                      )}
-                    </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right font-mono font-bold text-amber-500 whitespace-nowrap">
+                          {formatCurrency(c.saldo_pendiente)}
+                        </td>
+
+                        <td
+                          className="px-4 py-3.5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-2">
+                            {pedidoPrincipal && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPedidoModal(pedidoPrincipal.id)}
+                                disabled={loadingPedidoId === pedidoPrincipal.id}
+                                className="inline-flex h-8 px-2.5 items-center justify-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                title={`Ver pedido ${pedidoPrincipal.codigo}`}
+                              >
+                                {loadingPedidoId === pedidoPrincipal.id ? '...' : '👁️ Ver'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setExpandedClienteId(isExpanded ? null : c.id)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                              aria-label={isExpanded ? 'Contraer detalle' : 'Expandir detalle'}
+                            >
+                              <span
+                                className={`text-xs transition-transform duration-200 ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              >
+                                ▼
+                              </span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {/* Detalle desplegable: Pedidos + Últimos Movimientos */}
+                      {isExpanded && (() => {
+                        const pedidosOrdenados = sortPedidos(c.pedidos)
+                        const pagosOrdenados = sortPagos(c.pagos)
+                        const displayedHistory = pagosOrdenados.slice(0, 5)
+
+                        return (
+                          <tr>
+                            <td colSpan={7} className="bg-slate-950/40 p-5 space-y-5">
+                              {/* Pedidos del cliente */}
+                              <div className="space-y-2">
+                                <h4 className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                                  Pedidos del cliente ({pedidosOrdenados.length})
+                                </h4>
+                                <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/50">
+                                  <table className="w-full text-left border-collapse text-xs">
+                                    <thead>
+                                      <tr className="border-b border-slate-800 bg-slate-950 text-[11px]">
+                                        <th className="px-4 py-2.5 uppercase tracking-wider font-semibold text-slate-400">
+                                          Pedido
+                                        </th>
+                                        <th className="px-4 py-2.5 uppercase tracking-wider font-semibold text-slate-400">
+                                          Estado
+                                        </th>
+                                        <SortableTh
+                                          label="Creación"
+                                          active={pedidosSort.field === 'created_at'}
+                                          direction={pedidosSort.dir}
+                                          onClick={() => handleTogglePedidosSort('created_at')}
+                                        />
+                                        <SortableTh
+                                          label="Finalización"
+                                          active={pedidosSort.field === 'fecha_finalizacion'}
+                                          direction={pedidosSort.dir}
+                                          onClick={() => handleTogglePedidosSort('fecha_finalizacion')}
+                                        />
+                                        <th className="px-4 py-2.5 text-right uppercase tracking-wider font-semibold text-slate-400">
+                                          Total
+                                        </th>
+                                        <th className="px-4 py-2.5 text-right uppercase tracking-wider font-semibold text-slate-400">
+                                          Saldo
+                                        </th>
+                                        <th className="px-4 py-2.5 text-right uppercase tracking-wider font-semibold text-slate-400">
+                                          Ver
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                                      {pedidosOrdenados.map((p) => (
+                                        <tr key={p.id} className="hover:bg-slate-900/40">
+                                          <td className="px-4 py-2.5 font-semibold text-white whitespace-nowrap">
+                                            {p.codigo}
+                                          </td>
+                                          <td className="px-4 py-2.5 whitespace-nowrap">
+                                            <span
+                                              className={`inline-flex px-2 py-0.5 rounded border text-[10px] font-semibold ${estadoBadgeClass(
+                                                p.estado
+                                              )}`}
+                                            >
+                                              {estadoLabel(p.estado)}
+                                            </span>
+                                          </td>
+                                          <td className="px-4 py-2.5 font-mono text-slate-300 whitespace-nowrap">
+                                            {formatDate(p.created_at)}
+                                          </td>
+                                          <td className="px-4 py-2.5 font-mono text-slate-300 whitespace-nowrap">
+                                            {formatDate(p.fecha_finalizacion)}
+                                          </td>
+                                          <td className="px-4 py-2.5 text-right font-mono text-slate-200 whitespace-nowrap">
+                                            {formatCurrency(p.precio)}
+                                          </td>
+                                          <td className="px-4 py-2.5 text-right font-mono font-bold whitespace-nowrap">
+                                            <span className={p.saldo_pendiente > 0 ? 'text-amber-500' : 'text-emerald-400'}>
+                                              {formatCurrency(p.saldo_pendiente)}
+                                            </span>
+                                          </td>
+                                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleOpenPedidoModal(p.id)}
+                                              disabled={loadingPedidoId === p.id}
+                                              className="inline-flex h-7 px-2 items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                              title={`Ver pedido ${p.codigo}`}
+                                            >
+                                              {loadingPedidoId === p.id ? '...' : '👁️'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+
+                              {/* Últimos Cobros */}
+                              <div className="space-y-2">
+                                <h4 className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                                  Últimos Movimientos del Saldo ({displayedHistory.length} de {pagosOrdenados.length})
+                                </h4>
+
+                                {pagosOrdenados.length === 0 ? (
+                                  <p className="text-xs text-slate-500 italic">
+                                    Este cliente no registra cobros todavía.
+                                  </p>
+                                ) : (
+                                  <>
+                                    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/50">
+                                      <table className="w-full text-left border-collapse text-xs">
+                                        <thead>
+                                          <tr className="border-b border-slate-800 bg-slate-950 text-[11px]">
+                                            <SortableTh
+                                              label="Fecha"
+                                              active={true}
+                                              direction={pagosSortDir}
+                                              onClick={() =>
+                                                setPagosSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                                              }
+                                            />
+                                            <th className="px-4 py-3 uppercase tracking-wider font-semibold text-slate-400">
+                                              Tipo / Ref
+                                            </th>
+                                            <th className="px-4 py-3 uppercase tracking-wider font-semibold text-slate-400">
+                                              Detalle
+                                            </th>
+                                            <th className="px-4 py-3 uppercase tracking-wider font-semibold text-slate-400">
+                                              Medio / Registrador
+                                            </th>
+                                            <th className="px-4 py-3 text-right uppercase tracking-wider font-semibold text-slate-400">
+                                              Importe
+                                            </th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                                          {displayedHistory.map((pago) => renderPagoRow(pago, true))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+
+                                    {pagosOrdenados.length > 5 && (
+                                      <div className="flex justify-center pt-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenHistoryModal(c)}
+                                          className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 font-semibold text-xs rounded-lg transition cursor-pointer"
+                                        >
+                                          Ver historial completo / Pagos anteriores ➔
+                                        </button>
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })()}
+                    </Fragment>
                   )
-                })()}
-              </div>
-            )
-          })}
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {/* Modal de Historial Completo / Pagos Anteriores */}
+      {/* Modal de Historial Completo usando Modal + ModalContext */}
       <Modal
-        isOpen={isHistoryModalOpen && !!selectedClienteForHistory}
-        onClose={() => setIsHistoryModalOpen(false)}
-        className="max-w-4xl p-6 relative"
+        id={SALDOS_HISTORY_MODAL_ID}
+        onClose={() => historyModal.close()}
+        className="max-w-4xl"
       >
         {selectedClienteForHistory && (
           <div>
@@ -353,16 +679,15 @@ function SaldosContent() {
               Registro de cargos por pedidos y cobros históricos registrados.
             </p>
 
-            {/* Fichas de saldos en el modal */}
             <div className="grid grid-cols-3 gap-4 p-4 rounded-xl border border-slate-800/80 bg-slate-950/40 mb-6 text-left">
               <div>
-                <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Total Pedidos (Cargos)</span>
+                <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Total Pedidos</span>
                 <span className="text-sm md:text-base font-bold text-white font-mono">
                   {formatCurrency(selectedClienteForHistory.total_pedidos)}
                 </span>
               </div>
               <div>
-                <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Total Cobrado (Abonos)</span>
+                <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Total Cobrado</span>
                 <span className="text-sm md:text-base font-bold text-emerald-400 font-mono">
                   {formatCurrency(selectedClienteForHistory.total_pagado)}
                 </span>
@@ -375,22 +700,30 @@ function SaldosContent() {
               </div>
             </div>
 
-            {/* Listado de Pagos Anteriores (Historial completo) */}
             <div className="space-y-3 text-left">
               <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Historial de Transacciones</h3>
               <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/20 max-h-[40vh] overflow-y-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="sticky top-0 z-10">
-                    <tr className="border-b border-slate-800 bg-slate-950 text-slate-400 font-semibold uppercase tracking-wider">
-                      <th className="px-4 py-3">Fecha</th>
-                      <th className="px-4 py-3">Tipo / Ref</th>
-                      <th className="px-4 py-3">Detalle</th>
-                      <th className="px-4 py-3">Medio de Pago / Registrador</th>
-                      <th className="px-4 py-3 text-right">Importe</th>
+                    <tr className="border-b border-slate-800 bg-slate-950 text-[11px]">
+                      <SortableTh
+                        label="Fecha"
+                        active={true}
+                        direction={pagosSortDir}
+                        onClick={() => setPagosSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                      />
+                      <th className="px-4 py-3 uppercase tracking-wider font-semibold text-slate-400">Tipo / Ref</th>
+                      <th className="px-4 py-3 uppercase tracking-wider font-semibold text-slate-400">Detalle</th>
+                      <th className="px-4 py-3 uppercase tracking-wider font-semibold text-slate-400">
+                        Medio de Pago / Registrador
+                      </th>
+                      <th className="px-4 py-3 text-right uppercase tracking-wider font-semibold text-slate-400">
+                        Importe
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70 text-slate-300">
-                    {selectedClienteForHistory.pagos.map((pago) => renderPagoRow(pago, false))}
+                    {sortPagos(selectedClienteForHistory.pagos).map((pago) => renderPagoRow(pago, false))}
                   </tbody>
                 </table>
               </div>
@@ -399,8 +732,8 @@ function SaldosContent() {
             <div className="flex items-center justify-end pt-4 border-t border-slate-800 mt-6">
               <button
                 type="button"
-                onClick={() => setIsHistoryModalOpen(false)}
-                className="px-4 py-2 rounded-lg text-sm text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                onClick={() => historyModal.close()}
+                className="px-4 py-2 rounded-lg text-sm text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
               >
                 Cerrar
               </button>
@@ -408,6 +741,20 @@ function SaldosContent() {
           </div>
         )}
       </Modal>
+
+      {/* Modal de Detalle del Pedido (usa Modal/Modal.tsx + ModalContext) */}
+      <PedidoDetailModal
+        pedido={selectedPedido}
+        isOpen={!!selectedPedido}
+        onClose={() => setSelectedPedido(null)}
+        canChangeStatus={canEditPedido}
+        canEditDescription={canEditPedido}
+        clientShippingOnly={isVendedor}
+        onUpdatePedido={(updated) => {
+          setSelectedPedido(updated)
+          loadData()
+        }}
+      />
     </div>
   )
 }

@@ -19,6 +19,7 @@ class SaldosPendientesRequest extends FormRequest
         'nombre_cliente',
         'nombre_empresa',
         'ultimo_pedido',
+        'ultima_finalizacion',
     ];
 
     public function authorize(): bool

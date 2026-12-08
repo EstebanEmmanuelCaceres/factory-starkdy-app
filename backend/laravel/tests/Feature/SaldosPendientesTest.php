@@ -210,6 +210,55 @@ class SaldosPendientesTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_devuelve_fechas_de_creacion_y_finalizacion_y_ordena_por_ellas(): void
+    {
+        $cEnCurso = Cliente::create(['nombre_cliente' => 'En Curso', 'nombre_empresa' => 'Curso SA', 'telefono' => '1']);
+        $cCompletado = Cliente::create(['nombre_cliente' => 'Completado', 'nombre_empresa' => 'Comp SA', 'telefono' => '2']);
+        $cEnviado = Cliente::create(['nombre_cliente' => 'Enviado', 'nombre_empresa' => 'Env SA', 'telefono' => '3']);
+
+        $pCurso = $this->crearPedido($cEnCurso, $this->vendedorA, 'PD-F1', 100000, 'en_progreso');
+        Pedido::whereKey($pCurso->id)->update(['created_at' => '2026-11-01 10:00:00']);
+
+        $pComp = $this->crearPedido($cCompletado, $this->vendedorA, 'PD-F2', 100000, 'completado');
+        Pedido::whereKey($pComp->id)->update(['created_at' => '2026-11-05 10:00:00']);
+        $pComp->historialEstados()->update(['created_at' => '2026-11-10 15:00:00']);
+
+        $pEnv = $this->crearPedido($cEnviado, $this->vendedorA, 'PD-F3', 100000, 'enviado');
+        Pedido::whereKey($pEnv->id)->update(['created_at' => '2026-11-03 10:00:00']);
+        $pEnv->historialEstados()->update(['created_at' => '2026-11-20 18:00:00']);
+
+        // Ordenar por fecha de creación asc: En Curso (01/11), Enviado (03/11), Completado (05/11)
+        $respCreacion = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?ordenar_por=ultimo_pedido&direccion=asc')
+            ->assertOk()
+            ->assertJsonPath('data.0.nombre_cliente', 'En Curso')
+            ->assertJsonPath('data.1.nombre_cliente', 'Enviado')
+            ->assertJsonPath('data.2.nombre_cliente', 'Completado');
+
+        // En Curso no tiene fecha de finalización; los otros dos sí y traen sus pedidos
+        $this->assertNull($respCreacion->json('data.0.ultima_finalizacion_at'));
+        $this->assertNull($respCreacion->json('data.0.pedidos.0.fecha_finalizacion'));
+        $this->assertNotNull($respCreacion->json('data.1.ultima_finalizacion_at'));
+        $this->assertSame('PD-F3', $respCreacion->json('data.1.pedidos.0.codigo'));
+        $this->assertNotNull($respCreacion->json('data.2.ultima_finalizacion_at'));
+
+        // Ordenar por fecha de finalización desc: Enviado (20/11), Completado (10/11), En Curso (null al final)
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?ordenar_por=ultima_finalizacion&direccion=desc')
+            ->assertOk()
+            ->assertJsonPath('data.0.nombre_cliente', 'Enviado')
+            ->assertJsonPath('data.1.nombre_cliente', 'Completado')
+            ->assertJsonPath('data.2.nombre_cliente', 'En Curso');
+
+        // Ordenar por fecha de finalización asc: Completado (10/11), Enviado (20/11), En Curso (null al final)
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?ordenar_por=ultima_finalizacion&direccion=asc')
+            ->assertOk()
+            ->assertJsonPath('data.0.nombre_cliente', 'Completado')
+            ->assertJsonPath('data.1.nombre_cliente', 'Enviado')
+            ->assertJsonPath('data.2.nombre_cliente', 'En Curso');
+    }
+
     public function test_roles_no_autorizados_reciben_403(): void
     {
         $this->actingAs($this->operario)

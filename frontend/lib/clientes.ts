@@ -93,6 +93,18 @@ export type SaldosPendientesOrdenarPor =
   | 'nombre_cliente'
   | 'nombre_empresa'
   | 'ultimo_pedido'
+  | 'ultima_finalizacion'
+
+export interface PedidoSaldoPendiente {
+  id: number
+  codigo: string
+  estado: string
+  precio: number
+  monto_pagado: number
+  saldo_pendiente: number
+  created_at: string | null
+  fecha_finalizacion: string | null
+}
 
 export interface PagoSaldoPendiente {
   id: number
@@ -119,6 +131,8 @@ export interface ClienteSaldoPendiente {
   cantidad_pedidos: number
   cantidad_pedidos_pendientes: number
   ultimo_pedido_at: string | null
+  ultima_finalizacion_at: string | null
+  pedidos: PedidoSaldoPendiente[]
   pagos: PagoSaldoPendiente[]
 }
 
