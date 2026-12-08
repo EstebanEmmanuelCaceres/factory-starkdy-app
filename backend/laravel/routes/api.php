@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\EtapaProductoController;
 use App\Http\Controllers\Api\ClienteController;
 use App\Http\Controllers\Api\PedidoController;
 use App\Http\Controllers\Api\RemitoController;
+use App\Http\Controllers\Api\GuiaController;
 use App\Http\Controllers\Api\ResponsabilidadController;
 use App\Http\Controllers\Api\ResponsableEtapaController;
 use App\Http\Controllers\Api\OperarioTaskController;
@@ -114,6 +115,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // ── Clientes ──────────────────────────────────────────────────
     Route::get('clientes', [ClienteController::class, 'index']);
     Route::post('clientes', [ClienteController::class, 'store']);
+    // 'saldos-pendientes' va antes de {id} para que no se tome como un id
+    Route::get('clientes/saldos-pendientes', [ClienteController::class, 'saldosPendientes']);
     Route::get('clientes/{id}', [ClienteController::class, 'show']);
     Route::patch('clientes/{id}', [ClienteController::class, 'update']);
     Route::delete('clientes/{id}', [ClienteController::class, 'destroy']);
@@ -136,6 +139,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('pedidos/{id}/reposicion', [PedidoController::class, 'crearReposicion']); // admin y encargado/a
     Route::post('pedidos/{id}/remito', [RemitoController::class, 'store']); // genera el PDF una sola vez, admin y encargado/a
     Route::get('pedidos/{id}/remito', [RemitoController::class, 'show']);   // descarga el PDF guardado
+    Route::post('pedidos/{id}/guia', [GuiaController::class, 'store']);      // carga o reemplaza la guía en PDF, admin y encargado/a
+    Route::get('pedidos/{id}/guia', [GuiaController::class, 'show']);        // descarga: admin, encargado/a, diseñador/a y el vendedor del pedido
+    Route::delete('pedidos/{id}/guia', [GuiaController::class, 'destroy']);  // quita la guía, admin y encargado/a
     Route::post('pedidos/{id}/productos/{productoId}/completar-etapas', [PedidoController::class, 'completarEtapasProducto']);
     Route::post('pedidos/{id}/productos/{productoId}/regenerar-etapas', [PedidoController::class, 'regenerarEtapasProducto'])->middleware('admin');
     Route::get('pedidos/{id}/comentarios', [PedidoController::class, 'getComentarios']);

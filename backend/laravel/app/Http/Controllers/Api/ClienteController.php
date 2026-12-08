@@ -3,13 +3,20 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\SaldosPendientesRequest;
+use App\Http\Resources\ClienteSaldoPendienteResource;
 use App\Models\Cliente;
+use App\Services\ClienteService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Http\JsonResponse;
 
 class ClienteController extends Controller
 {
+    public function __construct(
+        private readonly ClienteService $clienteService
+    ) {}
+
     /**
      * Display a listing of the resource.
      */
@@ -217,6 +224,26 @@ class ClienteController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => $clientes
+        ]);
+    }
+
+    /**
+     * Listado de clientes con saldo pendiente real (filtrado por rol y ordenable).
+     * GET /api/clientes/saldos-pendientes
+     */
+    public function saldosPendientes(SaldosPendientesRequest $request): JsonResponse
+    {
+        $resultado = $this->clienteService->obtenerSaldosPendientes(
+            $request->filtros(),
+            $request->user()
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'data' => ClienteSaldoPendienteResource::collection(collect($resultado['clientes']))->resolve($request),
+            'meta' => [
+                'resumen' => $resultado['resumen'],
+            ],
         ]);
     }
 }

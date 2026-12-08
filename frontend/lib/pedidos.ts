@@ -80,6 +80,8 @@ export interface Pedido {
   pedido_origen?: { id: number; codigo: string } | null
   // true si ya se generó el remito en PDF (listado y detalle); el botón dice "Generar" o "Descargar" según esto
   remito_exists?: boolean
+  // true si el pedido ya tiene su guía de envío en PDF cargada (listado y detalle)
+  guia_exists?: boolean
   created_at: string
   updated_at: string
   cliente?: Cliente
@@ -158,6 +160,7 @@ export interface CreatePedidoInput {
 
 export interface UpdatePedidoInput {
   cliente_id?: number
+  user_id?: number // vendedor del pedido, solo admin
   codigo?: string
   estado?: string
   prioridad?: 'normal' | 'alta'

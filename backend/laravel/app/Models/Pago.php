@@ -110,10 +110,10 @@ class Pago extends Model
     }
 
     /**
-     * Scope: pagos de pedidos de un vendedor (pedidos.user_id).
+     * Scope: cobros atribuidos a un vendedor (pagos.vendedor_id; en los viejos sin vendedor, el del pedido).
      */
     public function scopeDelVendedor(Builder $query, int $vendedorId): Builder
     {
-        return $query->whereHas('pedido', fn (Builder $q) => $q->where('user_id', $vendedorId));
+        return $query->whereRaw('COALESCE(pagos.vendedor_id, (select user_id from pedidos where pedidos.id = pagos.pedido_id)) = ?', [$vendedorId]);
     }
 }

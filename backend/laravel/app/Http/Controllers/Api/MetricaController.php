@@ -9,6 +9,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class MetricaController extends Controller
 {
@@ -78,7 +79,7 @@ class MetricaController extends Controller
             ->whereRaw('COALESCE(fecha_pago, pagado_at, created_at) BETWEEN ? AND ?', [$desde, $hasta]);
 
         if ($vendedorId) {
-            $pagosQuery->whereHas('pedido', fn ($q) => $q->where('user_id', $vendedorId));
+            $pagosQuery->delVendedor($vendedorId);
         }
 
         $cobrado = (float) (clone $pagosQuery)->sum('monto');
@@ -208,12 +209,12 @@ class MetricaController extends Controller
             $pagosRows = Pago::query()
                 ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
                 ->where('pagos.estado', 'pagado')
-                ->whereIn('pedidos.user_id', $vendedorIds)
+                ->whereIn(DB::raw('COALESCE(pagos.vendedor_id, pedidos.user_id)'), $vendedorIds)
                 ->whereRaw('COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at) BETWEEN ? AND ?', [$desde, $hasta])
                 ->selectRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)) as fecha')
-                ->selectRaw('pedidos.user_id as vendedor_id')
+                ->selectRaw('COALESCE(pagos.vendedor_id, pedidos.user_id) as vendedor_id')
                 ->selectRaw('SUM(pagos.monto) as total')
-                ->groupByRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)), pedidos.user_id')
+                ->groupByRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)), COALESCE(pagos.vendedor_id, pedidos.user_id)')
                 ->get();
 
             // Mapeamos [vendedor_id][fecha] => total
