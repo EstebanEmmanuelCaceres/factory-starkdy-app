@@ -48,6 +48,7 @@ class ClienteRepository
             ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
             ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId));
 
+        $this->aplicarFiltroEstado($resumenPorCliente, $filtros);
         $this->aplicarFiltroFechas($resumenPorCliente, $filtros);
 
         $resumenPorCliente
@@ -150,6 +151,7 @@ class ClienteRepository
             ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
             ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId));
 
+        $this->aplicarFiltroEstado($query, $filtros);
         $this->aplicarFiltroFechas($query, $filtros);
 
         return $query
@@ -261,6 +263,24 @@ class ClienteRepository
             ])
             ->orderBy('responsables_etapas.id', 'asc')
             ->get();
+    }
+
+    /**
+     * Filtra los pedidos por su último estado (si se indicó uno).
+     *
+     * @param array{
+     *     estado?: ?string
+     * } $filtros
+     */
+    private function aplicarFiltroEstado(QueryBuilder $query, array $filtros): void
+    {
+        $estado = $filtros['estado'] ?? null;
+
+        if ($estado === null || $estado === '') {
+            return;
+        }
+
+        $query->whereRaw("COALESCE(ue.estado, 'pendiente') = ?", [$estado]);
     }
 
     /**

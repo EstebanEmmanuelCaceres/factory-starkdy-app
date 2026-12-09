@@ -30,7 +30,8 @@ class ClienteService
      *     direccion: 'asc'|'desc',
      *     fecha_desde?: ?string,
      *     fecha_hasta?: ?string,
-     *     campo_fecha?: 'creacion'|'finalizacion'
+     *     campo_fecha?: 'creacion'|'finalizacion',
+     *     estado?: ?string
      * } $filtros
      * @return array{
      *     clientes: list<array<string, mixed>>,

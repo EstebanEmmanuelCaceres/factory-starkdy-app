@@ -180,6 +180,14 @@ export interface SaldosPendientesResumen {
 
 export type SaldosFechaCampo = 'creacion' | 'finalizacion'
 
+export type SaldosEstadoFiltro =
+  | 'pendiente'
+  | 'listo_para_produccion'
+  | 'en_progreso'
+  | 'completado'
+  | 'enviado'
+  | 'enviado_faltante'
+
 export interface SaldosPendientesFilters {
   search?: string
   vendedor_id?: number
@@ -188,6 +196,7 @@ export interface SaldosPendientesFilters {
   fecha_desde?: string
   fecha_hasta?: string
   campo_fecha?: SaldosFechaCampo
+  estado?: SaldosEstadoFiltro
 }
 
 export async function fetchSaldosPendientes(

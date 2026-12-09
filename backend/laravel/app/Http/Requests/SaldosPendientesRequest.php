@@ -28,6 +28,15 @@ class SaldosPendientesRequest extends FormRequest
         'finalizacion',
     ];
 
+    public const ESTADOS_VALIDOS = [
+        'pendiente',
+        'listo_para_produccion',
+        'en_progreso',
+        'completado',
+        'enviado',
+        'enviado_faltante',
+    ];
+
     public function authorize(): bool
     {
         $roleSlug = $this->user()?->role?->slug;
@@ -50,6 +59,7 @@ class SaldosPendientesRequest extends FormRequest
                 ? 'nullable|date|after_or_equal:fecha_desde'
                 : 'nullable|date',
             'campo_fecha' => 'nullable|string|in:' . implode(',', self::CAMPOS_FECHA),
+            'estado' => 'nullable|string|in:' . implode(',', self::ESTADOS_VALIDOS),
         ];
     }
 
@@ -68,6 +78,7 @@ class SaldosPendientesRequest extends FormRequest
             'fecha_hasta.date' => 'La fecha hasta no tiene un formato válido.',
             'fecha_hasta.after_or_equal' => 'La fecha hasta debe ser igual o posterior a la fecha desde.',
             'campo_fecha.in' => 'El tipo de fecha seleccionado no es válido.',
+            'estado.in' => 'El estado seleccionado no es válido.',
         ];
     }
 
@@ -81,7 +92,8 @@ class SaldosPendientesRequest extends FormRequest
      *     direccion: 'asc'|'desc',
      *     fecha_desde: ?string,
      *     fecha_hasta: ?string,
-     *     campo_fecha: 'creacion'|'finalizacion'
+     *     campo_fecha: 'creacion'|'finalizacion',
+     *     estado: ?string
      * }
      */
     public function filtros(): array
@@ -103,6 +115,7 @@ class SaldosPendientesRequest extends FormRequest
             'fecha_desde' => $fechaDesde,
             'fecha_hasta' => $fechaHasta,
             'campo_fecha' => ($validated['campo_fecha'] ?? 'creacion') === 'finalizacion' ? 'finalizacion' : 'creacion',
+            'estado' => !empty($validated['estado']) ? (string) $validated['estado'] : null,
         ];
     }
 }

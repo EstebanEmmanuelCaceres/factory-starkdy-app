@@ -14,6 +14,7 @@ import {
   type ClienteSaldoPendiente,
   type PagoSaldoPendiente,
   type PedidoSaldoPendiente,
+  type SaldosEstadoFiltro,
   type SaldosFechaCampo,
   type SaldosPendientesOrdenarPor,
   type SaldosPendientesResumen,
@@ -24,6 +25,15 @@ import {
 } from '@/lib/saldosExport'
 
 const SALDOS_HISTORY_MODAL_ID = 'saldos-history'
+
+const ESTADOS_SALDOS_OPCIONES: SaldosEstadoFiltro[] = [
+  'pendiente',
+  'listo_para_produccion',
+  'en_progreso',
+  'completado',
+  'enviado',
+  'enviado_faltante',
+]
 
 const ORDENAR_OPCIONES: { value: SaldosPendientesOrdenarPor; label: string }[] = [
   { value: 'saldo_pendiente', label: 'Saldo pendiente' },
@@ -152,6 +162,7 @@ function SaldosContent() {
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [vendedores, setVendedores] = useState<User[]>([])
   const [selectedVendedorId, setSelectedVendedorId] = useState('')
+  const [selectedEstado, setSelectedEstado] = useState<SaldosEstadoFiltro | ''>('')
   const [ordenarPor, setOrdenarPor] = useState<SaldosPendientesOrdenarPor>('saldo_pendiente')
   const [direccion, setDireccion] = useState<'asc' | 'desc'>('desc')
   const [campoFecha, setCampoFecha] = useState<SaldosFechaCampo>('creacion')
@@ -208,6 +219,7 @@ function SaldosContent() {
       const response = await fetchSaldosPendientes({
         search: debouncedSearch || undefined,
         vendedor_id: canFilterByVendedor && selectedVendedorId ? Number(selectedVendedorId) : undefined,
+        estado: selectedEstado || undefined,
         ordenar_por: ordenarPor,
         direccion,
         fecha_desde: fechaDesde || undefined,
@@ -235,6 +247,7 @@ function SaldosContent() {
     debouncedSearch,
     canFilterByVendedor,
     selectedVendedorId,
+    selectedEstado,
     ordenarPor,
     direccion,
     fechaDesde,
@@ -457,6 +470,25 @@ function SaldosContent() {
                 </select>
               </div>
             )}
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="saldos-estado" className="text-xs text-slate-400 whitespace-nowrap">
+                Estado:
+              </label>
+              <select
+                id="saldos-estado"
+                value={selectedEstado}
+                onChange={(e) => setSelectedEstado(e.target.value as SaldosEstadoFiltro | '')}
+                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none transition cursor-pointer"
+              >
+                <option value="">Todos los estados</option>
+                {ESTADOS_SALDOS_OPCIONES.map((estado) => (
+                  <option key={estado} value={estado}>
+                    {estadoLabel(estado)}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div className="flex items-center gap-2">
               <label htmlFor="saldos-ordenar-por" className="text-xs text-slate-400 whitespace-nowrap">
