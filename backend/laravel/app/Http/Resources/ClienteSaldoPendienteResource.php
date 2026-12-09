@@ -44,6 +44,14 @@ class ClienteSaldoPendienteResource extends JsonResource
      */
     private function formatearPedido(object $pedido): array
     {
+        $productos = is_array($pedido->productos ?? null) ? $pedido->productos : [];
+        $responsablesRaw = is_array($pedido->responsables ?? null) ? $pedido->responsables : [];
+
+        $responsables = array_values(array_unique(array_filter(
+            array_map(fn (object $r) => trim((string) ($r->responsable_nombre ?? '')), $responsablesRaw),
+            fn (string $nombre) => $nombre !== ''
+        )));
+
         return [
             'id' => (int) $pedido->id,
             'codigo' => (string) ($pedido->codigo ?: "Pedido #{$pedido->id}"),
@@ -53,7 +61,32 @@ class ClienteSaldoPendienteResource extends JsonResource
             'saldo_pendiente' => round((float) ($pedido->saldo_pendiente ?? 0), 2),
             'created_at' => $this->formatearFecha($pedido->created_at ?? null),
             'fecha_finalizacion' => $this->formatearFecha($pedido->fecha_finalizacion ?? null),
+            'productos' => array_map(fn (object $prod) => [
+                'nombre' => (string) ($prod->producto_nombre ?? ''),
+                'cantidad' => (int) ($prod->cantidad ?? 1),
+                'atributos' => $this->decodificarAtributos($prod->atributos ?? null),
+            ], $productos),
+            'responsables' => $responsables,
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function decodificarAtributos(mixed $raw): array
+    {
+        if (is_string($raw) && $raw !== '') {
+            $decoded = json_decode($raw, true);
+            return is_array($decoded) ? $decoded : [];
+        }
+        if (is_array($raw)) {
+            return $raw;
+        }
+        if (is_object($raw)) {
+            return (array) $raw;
+        }
+
+        return [];
     }
 
     /**

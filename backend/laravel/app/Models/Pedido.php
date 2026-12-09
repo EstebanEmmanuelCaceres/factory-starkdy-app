@@ -3,7 +3,11 @@
 namespace App\Models;
 
 use App\Models\Etapa;
+use App\Models\LeadAtribucion;
+use App\Models\MetaCampania;
 use App\Models\ResponsableEtapa;
+use App\Observers\PedidoObserver;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -15,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Collection;
 
+#[ObservedBy(PedidoObserver::class)]
 class Pedido extends Model
 {
     use HasFactory, SoftDeletes;
@@ -49,6 +54,15 @@ class Pedido extends Model
         'tipo' => self::TIPO_VENTA,
     ];
 
+    public const CANALES_MARKETING = [
+        'ctwa',
+        'organico',
+        'tiendanube_web',
+        'local',
+        'recomendacion',
+        'otro',
+    ];
+
     protected $fillable = [
         'cliente_id',
         'user_id',
@@ -65,10 +79,20 @@ class Pedido extends Model
         'tipo',
         'pedido_origen_id',
         'motivo_reposicion',
+        'lead_atribucion_id',
+        'atribucion_tipo',
+        'canal_marketing',
+        'meta_campania_id',
+        'capi_enviado_at',
+    ];
+
+    protected $casts = [
+        'capi_enviado_at' => 'datetime',
     ];
 
     protected $appends = [
         'estado',
+        'fecha_envio',
         'monto_pagado',
         'saldo_pendiente',
         'porcentaje_pagado',
@@ -106,6 +130,16 @@ class Pedido extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function leadAtribucion(): BelongsTo
+    {
+        return $this->belongsTo(LeadAtribucion::class, 'lead_atribucion_id');
+    }
+
+    public function metaCampania(): BelongsTo
+    {
+        return $this->belongsTo(MetaCampania::class, 'meta_campania_id');
     }
 
     /**
@@ -253,6 +287,19 @@ class Pedido extends Model
     public function getEstadoAttribute(): string
     {
         return $this->ultimoEstado?->estado ?? 'pendiente';
+    }
+
+    /**
+     * Fecha en la que el pedido pasó a estado enviado / enviado_faltante (null si no está enviado).
+     */
+    public function getFechaEnvioAttribute(): ?string
+    {
+        $ultimo = $this->ultimoEstado;
+        if (!$ultimo || !in_array($ultimo->estado, ['enviado', 'enviado_faltante'], true)) {
+            return null;
+        }
+
+        return $ultimo->created_at?->toISOString();
     }
 
     public function setEstadoAttribute(?string $value): void

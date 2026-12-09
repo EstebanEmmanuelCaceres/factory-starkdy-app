@@ -46,4 +46,15 @@ return [
         'user_id' => env('TIENDANUBE_USER_ID'),
     ],
 
+    'meta' => [
+        'graph_version' => env('META_GRAPH_VERSION', 'v26.0'),
+        'app_secret' => env('META_APP_SECRET'),
+        'verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
+        'system_user_token' => env('META_SYSTEM_USER_TOKEN'),
+        'ad_account_id' => env('META_AD_ACCOUNT_ID'),
+        'waba_id' => env('META_WABA_ID'),
+        'dataset_id' => env('META_DATASET_ID'),
+        'ventana_atribucion_dias' => env('META_VENTANA_ATRIBUCION_DIAS', 30),
+    ],
+
 ];

@@ -13,6 +13,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/dashboard/saldos': { title: 'Saldos Pendientes', subtitle: 'Control de cobros y cuentas corrientes' },
   '/dashboard/tareas': { title: 'Mis Tareas', subtitle: 'Tareas operativas de producción' },
   '/dashboard/historial': { title: 'Historial', subtitle: 'Registro de producción y cambios de estado' },
+  '/dashboard/campanias': { title: 'Campañas', subtitle: 'Rendimiento de campañas de Meta y números de WhatsApp' },
   '/dashboard/comandos': { title: 'Comandos Tiendanube', subtitle: 'Sincronización manual, webhooks e importación de catálogo' },
 }
 

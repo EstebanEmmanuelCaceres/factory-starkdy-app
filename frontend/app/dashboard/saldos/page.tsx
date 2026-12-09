@@ -1,11 +1,12 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import RoleGuard from '@/components/RoleGuard'
 import { Modal } from '@/components/Modal/Modal'
 import { useModal } from '@/components/Modal/context/ModalContext'
 import PedidoDetailModal from '@/components/PedidoDetailModal'
-import { getStoredUser } from '@/lib/auth'
+import PaymentModal from '@/components/PaymentModal'
+import { fetchUsers, getStoredUser, type User } from '@/lib/auth'
 import { getPedido, type Pedido } from '@/lib/pedidos'
 import { PEDIDO_STATE_LABELS } from '@/lib/order-status'
 import {
@@ -13,9 +14,14 @@ import {
   type ClienteSaldoPendiente,
   type PagoSaldoPendiente,
   type PedidoSaldoPendiente,
+  type SaldosFechaCampo,
   type SaldosPendientesOrdenarPor,
   type SaldosPendientesResumen,
 } from '@/lib/clientes'
+import {
+  downloadSaldosPedidosCsv,
+  type SaldoPedidoExportItem,
+} from '@/lib/saldosExport'
 
 const SALDOS_HISTORY_MODAL_ID = 'saldos-history'
 
@@ -97,6 +103,41 @@ function SortableTh({
   )
 }
 
+function TriStateCheckbox({
+  checked,
+  indeterminate = false,
+  disabled = false,
+  onChange,
+  ariaLabel,
+}: {
+  checked: boolean
+  indeterminate?: boolean
+  disabled?: boolean
+  onChange: () => void
+  ariaLabel: string
+}) {
+  const ref = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = indeterminate
+    }
+  }, [indeterminate])
+
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+      onClick={(e) => e.stopPropagation()}
+      aria-label={ariaLabel}
+      className="h-4 w-4 rounded border-slate-600 bg-slate-950 accent-blue-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed align-middle"
+    />
+  )
+}
+
 function SaldosContent() {
   const [clientes, setClientes] = useState<ClienteSaldoPendiente[]>([])
   const [resumen, setResumen] = useState<SaldosPendientesResumen>({
@@ -109,8 +150,14 @@ function SaldosContent() {
   const [error, setError] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [vendedores, setVendedores] = useState<User[]>([])
+  const [selectedVendedorId, setSelectedVendedorId] = useState('')
   const [ordenarPor, setOrdenarPor] = useState<SaldosPendientesOrdenarPor>('saldo_pendiente')
   const [direccion, setDireccion] = useState<'asc' | 'desc'>('desc')
+  const [campoFecha, setCampoFecha] = useState<SaldosFechaCampo>('creacion')
+  const [fechaDesde, setFechaDesde] = useState('')
+  const [fechaHasta, setFechaHasta] = useState('')
+  const [selectedPedidoIds, setSelectedPedidoIds] = useState<Set<number>>(new Set())
   const [expandedClienteId, setExpandedClienteId] = useState<number | null>(null)
 
   // Orden local por fecha dentro del desplegable (pedidos y cobros)
@@ -128,36 +175,142 @@ function SaldosContent() {
   const [selectedPedido, setSelectedPedido] = useState<Pedido | null>(null)
   const [loadingPedidoId, setLoadingPedidoId] = useState<number | null>(null)
 
+  // Modal de carga de cobros (PaymentModal)
+  const [selectedPedidoForPayment, setSelectedPedidoForPayment] = useState<Pedido | null>(null)
+  const [loadingPaymentPedidoId, setLoadingPaymentPedidoId] = useState<number | null>(null)
+
   const currentUser = getStoredUser()
   const isVendedor = currentUser?.role === 'vendedor'
+  const canFilterByVendedor = !isVendedor
   const canEditPedido = ['admin', 'encargado', 'supervisor'].includes(currentUser?.role ?? '')
+  const canRegisterPayment = ['admin', 'encargado', 'vendedor'].includes(currentUser?.role ?? '')
+
+  useEffect(() => {
+    if (!canFilterByVendedor) return
+    fetchUsers()
+      .then((users) => setVendedores(users.filter((u) => u.role === 'vendedor')))
+      .catch(console.error)
+  }, [canFilterByVendedor])
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300)
     return () => clearTimeout(timer)
   }, [searchQuery])
 
+  const hasDateFilter = Boolean(fechaDesde || fechaHasta)
+  const isDateRangeInvalid = Boolean(fechaDesde && fechaHasta && fechaHasta < fechaDesde)
+
   const loadData = useCallback(async () => {
+    if (isDateRangeInvalid) return
     setLoading(true)
     setError('')
     try {
       const response = await fetchSaldosPendientes({
         search: debouncedSearch || undefined,
+        vendedor_id: canFilterByVendedor && selectedVendedorId ? Number(selectedVendedorId) : undefined,
         ordenar_por: ordenarPor,
         direccion,
+        fecha_desde: fechaDesde || undefined,
+        fecha_hasta: fechaHasta || undefined,
+        campo_fecha: hasDateFilter ? campoFecha : undefined,
       })
       setClientes(response.data)
       setResumen(response.resumen)
+
+      const validIds = new Set(response.data.flatMap((c) => c.pedidos.map((p) => p.id)))
+      setSelectedPedidoIds((prev) => {
+        if (prev.size === 0) return prev
+        const next = new Set<number>()
+        prev.forEach((id) => {
+          if (validIds.has(id)) next.add(id)
+        })
+        return next.size === prev.size ? prev : next
+      })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al cargar los saldos')
     } finally {
       setLoading(false)
     }
-  }, [debouncedSearch, ordenarPor, direccion])
+  }, [
+    debouncedSearch,
+    canFilterByVendedor,
+    selectedVendedorId,
+    ordenarPor,
+    direccion,
+    fechaDesde,
+    fechaHasta,
+    campoFecha,
+    hasDateFilter,
+    isDateRangeInvalid,
+  ])
 
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  const allVisiblePedidoIds = useMemo(
+    () => clientes.flatMap((c) => c.pedidos.map((p) => p.id)),
+    [clientes]
+  )
+  const selectedCount = selectedPedidoIds.size
+  const allVisibleSelected =
+    allVisiblePedidoIds.length > 0 && selectedCount === allVisiblePedidoIds.length
+  const someVisibleSelected =
+    selectedCount > 0 && selectedCount < allVisiblePedidoIds.length
+
+  const handleToggleAllPedidos = () => {
+    if (allVisibleSelected) {
+      setSelectedPedidoIds(new Set())
+    } else {
+      setSelectedPedidoIds(new Set(allVisiblePedidoIds))
+    }
+  }
+
+  const handleToggleClientePedidos = (cliente: ClienteSaldoPendiente) => {
+    const clientePedidoIds = cliente.pedidos.map((p) => p.id)
+    if (clientePedidoIds.length === 0) return
+
+    setSelectedPedidoIds((prev) => {
+      const allClienteSelected = clientePedidoIds.every((id) => prev.has(id))
+      const next = new Set(prev)
+      if (allClienteSelected) {
+        clientePedidoIds.forEach((id) => next.delete(id))
+      } else {
+        clientePedidoIds.forEach((id) => next.add(id))
+      }
+      return next
+    })
+  }
+
+  const handleTogglePedido = (pedidoId: number) => {
+    setSelectedPedidoIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(pedidoId)) {
+        next.delete(pedidoId)
+      } else {
+        next.add(pedidoId)
+      }
+      return next
+    })
+  }
+
+  const handleClearDates = () => {
+    setFechaDesde('')
+    setFechaHasta('')
+  }
+
+  const handleExportSelected = () => {
+    if (selectedPedidoIds.size === 0) return
+    const items: SaldoPedidoExportItem[] = []
+    for (const cliente of clientes) {
+      for (const pedido of cliente.pedidos) {
+        if (selectedPedidoIds.has(pedido.id)) {
+          items.push({ cliente, pedido })
+        }
+      }
+    }
+    downloadSaldosPedidosCsv(items)
+  }
 
   const handleSortColumn = (campo: SaldosPendientesOrdenarPor) => {
     if (ordenarPor === campo) {
@@ -186,6 +339,19 @@ function SaldosContent() {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el detalle del pedido')
     } finally {
       setLoadingPedidoId(null)
+    }
+  }
+
+  const handleOpenPaymentModal = async (pedidoId: number) => {
+    if (loadingPaymentPedidoId !== null) return
+    setLoadingPaymentPedidoId(pedidoId)
+    try {
+      const fullPedido = await getPedido(pedidoId)
+      setSelectedPedidoForPayment(fullPedido)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el pedido para registrar el cobro')
+    } finally {
+      setLoadingPaymentPedidoId(null)
     }
   }
 
@@ -246,72 +412,193 @@ function SaldosContent() {
 
   return (
     <div className="dashboard-container">
-      {/* Buscador, Ordenamiento y Resumen */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-grow">
-          <div className="relative w-full sm:w-80">
-            <input
-              type="text"
-              placeholder="Buscar por cliente o empresa..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3.5 py-2 pl-9 text-sm text-white placeholder-slate-500 focus:outline-none transition duration-150"
-            />
-            <span className="absolute left-3.5 top-2.5 text-slate-500 text-sm">🔍</span>
-            {searchQuery && (
+      {/* Buscador, Filtros, Ordenamiento y Resumen */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 shadow-md space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 flex-grow">
+            <div className="relative w-full sm:w-80">
+              <input
+                type="text"
+                placeholder="Buscar por cliente o empresa..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3.5 py-2 pl-9 text-sm text-white placeholder-slate-500 focus:outline-none transition duration-150"
+              />
+              <span className="absolute left-3.5 top-2.5 text-slate-500 text-sm">🔍</span>
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 text-sm"
+                  aria-label="Limpiar búsqueda"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            {canFilterByVendedor && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="saldos-vendedor" className="text-xs text-slate-400 whitespace-nowrap">
+                  Vendedor:
+                </label>
+                <select
+                  id="saldos-vendedor"
+                  value={selectedVendedorId}
+                  onChange={(e) => setSelectedVendedorId(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none transition cursor-pointer"
+                >
+                  <option value="">Todos los vendedores</option>
+                  {vendedores.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="saldos-ordenar-por" className="text-xs text-slate-400 whitespace-nowrap">
+                Ordenar por:
+              </label>
+              <select
+                id="saldos-ordenar-por"
+                value={ordenarPor}
+                onChange={(e) => setOrdenarPor(e.target.value as SaldosPendientesOrdenarPor)}
+                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none transition cursor-pointer"
+              >
+                {ORDENAR_OPCIONES.map((op) => (
+                  <option key={op.value} value={op.value}>
+                    {op.label}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 text-sm"
-                aria-label="Limpiar búsqueda"
+                onClick={() => setDireccion((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                className="px-3 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-lg text-xs font-semibold text-slate-200 transition whitespace-nowrap"
+                title={direccion === 'desc' ? 'Orden descendente' : 'Orden ascendente'}
               >
-                ✕
+                {direccion === 'desc' ? '↓ Desc' : '↑ Asc'}
               </button>
+            </div>
+          </div>
+
+          {!loading && !error && (
+            <div className="flex items-center gap-4 text-xs bg-slate-950/60 border border-slate-800 rounded-lg px-3.5 py-2 self-start lg:self-auto">
+              <div>
+                <span className="text-slate-500 uppercase text-[10px] font-semibold block">Clientes</span>
+                <span className="font-bold text-white">{resumen.total_clientes}</span>
+              </div>
+              <div className="h-6 w-px bg-slate-800" />
+              <div>
+                <span className="text-slate-500 uppercase text-[10px] font-semibold block">Total Pendiente</span>
+                <span className="font-bold text-amber-500 font-mono">
+                  {formatCurrency(resumen.total_saldo_pendiente)}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Rango de fechas y exportación de pedidos seleccionados */}
+        <div className="pt-3 border-t border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <label htmlFor="saldos-campo-fecha" className="text-xs text-slate-400 whitespace-nowrap">
+                Fecha:
+              </label>
+              <select
+                id="saldos-campo-fecha"
+                value={campoFecha}
+                onChange={(e) => setCampoFecha(e.target.value as SaldosFechaCampo)}
+                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none transition cursor-pointer"
+              >
+                <option value="creacion">Creación</option>
+                <option value="finalizacion">Finalización</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="saldos-fecha-desde" className="text-xs text-slate-400 whitespace-nowrap">
+                Desde:
+              </label>
+              <input
+                id="saldos-fecha-desde"
+                type="date"
+                value={fechaDesde}
+                onChange={(e) => setFechaDesde(e.target.value)}
+                max={fechaHasta || undefined}
+                className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none transition [color-scheme:dark]"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="saldos-fecha-hasta" className="text-xs text-slate-400 whitespace-nowrap">
+                Hasta:
+              </label>
+              <input
+                id="saldos-fecha-hasta"
+                type="date"
+                value={fechaHasta}
+                onChange={(e) => setFechaHasta(e.target.value)}
+                min={fechaDesde || undefined}
+                className={`bg-slate-950 border rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none transition [color-scheme:dark] ${
+                  isDateRangeInvalid
+                    ? 'border-amber-500/70 focus:border-amber-400'
+                    : 'border-slate-800 focus:border-blue-500'
+                }`}
+              />
+            </div>
+
+            {hasDateFilter && (
+              <button
+                type="button"
+                onClick={handleClearDates}
+                className="px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-lg text-xs text-slate-300 hover:text-white transition cursor-pointer whitespace-nowrap"
+              >
+                Limpiar
+              </button>
+            )}
+
+            {isDateRangeInvalid && (
+              <span className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1">
+                La fecha &quot;Hasta&quot; no puede ser anterior a &quot;Desde&quot;.
+              </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <label htmlFor="saldos-ordenar-por" className="text-xs text-slate-400 whitespace-nowrap">
-              Ordenar por:
-            </label>
-            <select
-              id="saldos-ordenar-por"
-              value={ordenarPor}
-              onChange={(e) => setOrdenarPor(e.target.value as SaldosPendientesOrdenarPor)}
-              className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none transition cursor-pointer"
-            >
-              {ORDENAR_OPCIONES.map((op) => (
-                <option key={op.value} value={op.value}>
-                  {op.label}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center gap-2 self-start lg:self-auto">
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedPedidoIds(new Set())}
+                className="px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-lg text-xs text-slate-300 hover:text-white transition cursor-pointer whitespace-nowrap"
+              >
+                Limpiar selección
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setDireccion((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-              className="px-3 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-lg text-xs font-semibold text-slate-200 transition whitespace-nowrap"
-              title={direccion === 'desc' ? 'Orden descendente' : 'Orden ascendente'}
+              onClick={handleExportSelected}
+              disabled={selectedCount === 0}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+                selectedCount > 0
+                  ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-sm'
+                  : 'bg-slate-950 border border-slate-800 text-slate-500 cursor-not-allowed'
+              }`}
+              title={
+                selectedCount > 0
+                  ? `Exportar ${selectedCount} pedido(s) seleccionado(s) a CSV`
+                  : 'Seleccioná al menos un pedido para exportar'
+              }
             >
-              {direccion === 'desc' ? '↓ Desc' : '↑ Asc'}
+              <span>⬇</span>
+              <span>Exportar pedidos ({selectedCount})</span>
             </button>
           </div>
         </div>
-
-        {!loading && !error && (
-          <div className="flex items-center gap-4 text-xs bg-slate-950/60 border border-slate-800 rounded-lg px-3.5 py-2 self-start lg:self-auto">
-            <div>
-              <span className="text-slate-500 uppercase text-[10px] font-semibold block">Clientes</span>
-              <span className="font-bold text-white">{resumen.total_clientes}</span>
-            </div>
-            <div className="h-6 w-px bg-slate-800" />
-            <div>
-              <span className="text-slate-500 uppercase text-[10px] font-semibold block">Total Pendiente</span>
-              <span className="font-bold text-amber-500 font-mono">
-                {formatCurrency(resumen.total_saldo_pendiente)}
-              </span>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Tabla principal de Clientes y Saldos Pendientes */}
@@ -335,6 +622,15 @@ function SaldosContent() {
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-950/90 text-[11px]">
+                  <th className="w-10 px-3 py-3 text-center">
+                    <TriStateCheckbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      disabled={allVisiblePedidoIds.length === 0}
+                      onChange={handleToggleAllPedidos}
+                      ariaLabel="Seleccionar todos los pedidos visibles"
+                    />
+                  </th>
                   <SortableTh
                     label="Cliente / Empresa"
                     active={ordenarPor === 'nombre_empresa' || ordenarPor === 'nombre_cliente'}
@@ -375,7 +671,7 @@ function SaldosContent() {
                     align="right"
                   />
                   <th className="px-4 py-3 text-right uppercase tracking-wider font-semibold text-slate-400">
-                    Pedido
+                    Acciones
                   </th>
                 </tr>
               </thead>
@@ -386,7 +682,16 @@ function SaldosContent() {
                   const pct = Math.min(100, Math.round(c.porcentaje_pagado))
                   const barColor = pct <= 10 ? 'bg-rose-500' : pct <= 50 ? 'bg-amber-500' : 'bg-emerald-500'
                   const pedidoPrincipal = c.pedidos[0] ?? null
+                  const pedidosConSaldo = c.pedidos.filter((p) => p.saldo_pendiente > 0)
                   const pedidoFinalizado = c.pedidos.find((p) => p.fecha_finalizacion !== null) ?? null
+                  const selectedInCliente = c.pedidos.reduce(
+                    (acc, p) => (selectedPedidoIds.has(p.id) ? acc + 1 : acc),
+                    0
+                  )
+                  const allClienteSelected =
+                    c.pedidos.length > 0 && selectedInCliente === c.pedidos.length
+                  const someClienteSelected =
+                    selectedInCliente > 0 && selectedInCliente < c.pedidos.length
 
                   return (
                     <Fragment key={c.id}>
@@ -396,6 +701,18 @@ function SaldosContent() {
                           isExpanded ? 'bg-blue-500/5' : 'hover:bg-slate-800/40'
                         }`}
                       >
+                        <td
+                          className="w-10 px-3 py-3.5 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <TriStateCheckbox
+                            checked={allClienteSelected}
+                            indeterminate={someClienteSelected}
+                            disabled={c.pedidos.length === 0}
+                            onChange={() => handleToggleClientePedidos(c)}
+                            ariaLabel={`Seleccionar pedidos de ${c.nombre_empresa || c.nombre_cliente}`}
+                          />
+                        </td>
                         <td className="px-4 py-3.5">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
                             {c.nombre_empresa || 'Empresa no especificada'}
@@ -467,6 +784,33 @@ function SaldosContent() {
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center gap-2">
+                            {canRegisterPayment && pedidosConSaldo.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (pedidosConSaldo.length === 1) {
+                                    handleOpenPaymentModal(pedidosConSaldo[0].id)
+                                  } else {
+                                    setExpandedClienteId(c.id)
+                                  }
+                                }}
+                                disabled={
+                                  pedidosConSaldo.length === 1 &&
+                                  loadingPaymentPedidoId === pedidosConSaldo[0].id
+                                }
+                                className="inline-flex h-8 px-2.5 items-center justify-center gap-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 hover:text-emerald-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                title={
+                                  pedidosConSaldo.length === 1
+                                    ? `Cargar cobro en ${pedidosConSaldo[0].codigo}`
+                                    : `Desplegar los ${pedidosConSaldo.length} pedidos con saldo para cargar cobro`
+                                }
+                              >
+                                {pedidosConSaldo.length === 1 &&
+                                loadingPaymentPedidoId === pedidosConSaldo[0].id
+                                  ? '...'
+                                  : '💵 Cobrar'}
+                              </button>
+                            )}
                             {pedidoPrincipal && (
                               <button
                                 type="button"
@@ -504,7 +848,7 @@ function SaldosContent() {
 
                         return (
                           <tr>
-                            <td colSpan={7} className="bg-slate-950/40 p-5 space-y-5">
+                            <td colSpan={8} className="bg-slate-950/40 p-5 space-y-5">
                               {/* Pedidos del cliente */}
                               <div className="space-y-2">
                                 <h4 className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
@@ -514,6 +858,15 @@ function SaldosContent() {
                                   <table className="w-full text-left border-collapse text-xs">
                                     <thead>
                                       <tr className="border-b border-slate-800 bg-slate-950 text-[11px]">
+                                        <th className="w-10 px-3 py-2.5 text-center">
+                                          <TriStateCheckbox
+                                            checked={allClienteSelected}
+                                            indeterminate={someClienteSelected}
+                                            disabled={c.pedidos.length === 0}
+                                            onChange={() => handleToggleClientePedidos(c)}
+                                            ariaLabel={`Seleccionar todos los pedidos de ${c.nombre_empresa || c.nombre_cliente}`}
+                                          />
+                                        </th>
                                         <th className="px-4 py-2.5 uppercase tracking-wider font-semibold text-slate-400">
                                           Pedido
                                         </th>
@@ -539,13 +892,23 @@ function SaldosContent() {
                                           Saldo
                                         </th>
                                         <th className="px-4 py-2.5 text-right uppercase tracking-wider font-semibold text-slate-400">
-                                          Ver
+                                          Acciones
                                         </th>
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-800/70 text-slate-300">
                                       {pedidosOrdenados.map((p) => (
                                         <tr key={p.id} className="hover:bg-slate-900/40">
+                                          <td
+                                            className="w-10 px-3 py-2.5 text-center"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            <TriStateCheckbox
+                                              checked={selectedPedidoIds.has(p.id)}
+                                              onChange={() => handleTogglePedido(p.id)}
+                                              ariaLabel={`Seleccionar pedido ${p.codigo}`}
+                                            />
+                                          </td>
                                           <td className="px-4 py-2.5 font-semibold text-white whitespace-nowrap">
                                             {p.codigo}
                                           </td>
@@ -573,15 +936,28 @@ function SaldosContent() {
                                             </span>
                                           </td>
                                           <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenPedidoModal(p.id)}
-                                              disabled={loadingPedidoId === p.id}
-                                              className="inline-flex h-7 px-2 items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                                              title={`Ver pedido ${p.codigo}`}
-                                            >
-                                              {loadingPedidoId === p.id ? '...' : '👁️'}
-                                            </button>
+                                            <div className="inline-flex items-center gap-1.5">
+                                              {canRegisterPayment && p.saldo_pendiente > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenPaymentModal(p.id)}
+                                                  disabled={loadingPaymentPedidoId === p.id}
+                                                  className="inline-flex h-7 px-2 items-center justify-center gap-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 hover:text-emerald-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                                  title={`Cargar cobro en ${p.codigo}`}
+                                                >
+                                                  {loadingPaymentPedidoId === p.id ? '...' : '💵 Cobrar'}
+                                                </button>
+                                              )}
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenPedidoModal(p.id)}
+                                                disabled={loadingPedidoId === p.id}
+                                                className="inline-flex h-7 px-2 items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                                title={`Ver pedido ${p.codigo}`}
+                                              >
+                                                {loadingPedidoId === p.id ? '...' : '👁️'}
+                                              </button>
+                                            </div>
                                           </td>
                                         </tr>
                                       ))}
@@ -752,6 +1128,20 @@ function SaldosContent() {
         clientShippingOnly={isVendedor}
         onUpdatePedido={(updated) => {
           setSelectedPedido(updated)
+          loadData()
+        }}
+      />
+
+      {/* Modal de Gestión y Carga de Cobros */}
+      <PaymentModal
+        isOpen={!!selectedPedidoForPayment}
+        pedido={selectedPedidoForPayment}
+        currentUser={currentUser}
+        onClose={() => setSelectedPedidoForPayment(null)}
+        onPaymentUpdated={(updated) => {
+          if (updated) {
+            setSelectedPedidoForPayment(updated)
+          }
           loadData()
         }}
       />

@@ -20,6 +20,7 @@ class ClienteRepository
     private const UMBRAL_SALDO_SQL = '0.009';
 
     // Estados considerados "finalizados" para calcular la fecha de finalización de un pedido.
+    private const ESTADOS_FINALIZADOS = ['completado', 'enviado', 'enviado_faltante'];
     private const ESTADOS_FINALIZADOS_SQL = "('completado', 'enviado', 'enviado_faltante')";
 
     /**
@@ -27,7 +28,14 @@ class ClienteRepository
      * no canceladas, excluyendo reposiciones) y pagos confirmados ('pagado').
      * Ignora el campo legacy `clientes.ingreso` para evitar duplicación de cobros y saldos negativos.
      *
-     * @param array{search: ?string, ordenar_por: string, direccion: 'asc'|'desc'} $filtros
+     * @param array{
+     *     search: ?string,
+     *     ordenar_por: string,
+     *     direccion: 'asc'|'desc',
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     campo_fecha?: 'creacion'|'finalizacion'
+     * } $filtros
      * @return Collection<int, object>
      */
     public function obtenerConSaldosPendientes(array $filtros, ?int $vendedorId = null): Collection
@@ -38,7 +46,11 @@ class ClienteRepository
             ->whereNull('pedidos.deleted_at')
             ->where('pedidos.tipo', Pedido::TIPO_VENTA)
             ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
-            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId))
+            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId));
+
+        $this->aplicarFiltroFechas($resumenPorCliente, $filtros);
+
+        $resumenPorCliente
             ->selectRaw('pedidos.cliente_id')
             ->selectRaw('COALESCE(SUM(pedidos.precio), 0) as total_pedidos')
             ->selectRaw('COALESCE(SUM(COALESCE(pp.monto_pagado, 0)), 0) as total_pagado')
@@ -113,22 +125,34 @@ class ClienteRepository
      * (si está completado o enviado), en una sola query (sin N+1).
      *
      * @param list<int> $clienteIds
+     * @param array{
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     campo_fecha?: 'creacion'|'finalizacion'
+     * } $filtros
      * @return Collection<int, object>
      */
-    public function obtenerPedidosDeSaldosPorClientes(array $clienteIds, ?int $vendedorId = null): Collection
-    {
+    public function obtenerPedidosDeSaldosPorClientes(
+        array $clienteIds,
+        ?int $vendedorId = null,
+        array $filtros = []
+    ): Collection {
         if (empty($clienteIds)) {
             return collect();
         }
 
-        return DB::table('pedidos')
+        $query = DB::table('pedidos')
             ->leftJoinSub($this->subqueryPagosPorPedido(), 'pp', 'pp.pedido_id', '=', 'pedidos.id')
             ->leftJoinSub($this->subqueryUltimoEstado(), 'ue', 'ue.pedido_id', '=', 'pedidos.id')
             ->whereNull('pedidos.deleted_at')
             ->where('pedidos.tipo', Pedido::TIPO_VENTA)
             ->whereIn('pedidos.cliente_id', $clienteIds)
             ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
-            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId))
+            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId));
+
+        $this->aplicarFiltroFechas($query, $filtros);
+
+        return $query
             ->select([
                 'pedidos.id',
                 'pedidos.cliente_id',
@@ -187,6 +211,101 @@ class ClienteRepository
             ->ordenarPorFechaCobro('desc')
             ->toBase()
             ->get();
+    }
+
+    /**
+     * Líneas de productos (incluyendo archivados) pertenecientes a los pedidos resueltos,
+     * en una sola query (sin N+1).
+     *
+     * @param list<int> $pedidoIds
+     * @return Collection<int, object>
+     */
+    public function obtenerProductosDeSaldosPorPedidos(array $pedidoIds): Collection
+    {
+        if (empty($pedidoIds)) {
+            return collect();
+        }
+
+        return DB::table('pedido_productos')
+            ->join('productos', 'productos.id', '=', 'pedido_productos.producto_id')
+            ->whereIn('pedido_productos.pedido_id', $pedidoIds)
+            ->select([
+                'pedido_productos.pedido_id',
+                'productos.nombre as producto_nombre',
+                'pedido_productos.cantidad',
+                'pedido_productos.atributos',
+            ])
+            ->orderBy('pedido_productos.id', 'asc')
+            ->get();
+    }
+
+    /**
+     * Responsables asignados a etapas de producción de los pedidos resueltos,
+     * en una sola query (sin N+1).
+     *
+     * @param list<int> $pedidoIds
+     * @return Collection<int, object>
+     */
+    public function obtenerResponsablesDeSaldosPorPedidos(array $pedidoIds): Collection
+    {
+        if (empty($pedidoIds)) {
+            return collect();
+        }
+
+        return DB::table('responsables_etapas')
+            ->join('users', 'users.id', '=', 'responsables_etapas.user_id')
+            ->whereIn('responsables_etapas.pedido_id', $pedidoIds)
+            ->select([
+                'responsables_etapas.pedido_id',
+                'users.name as responsable_nombre',
+            ])
+            ->orderBy('responsables_etapas.id', 'asc')
+            ->get();
+    }
+
+    /**
+     * Aplica filtro de rango de fechas por creación del pedido (`pedidos.created_at`)
+     * o por finalización (`ue.estado_at` con estado finalizado).
+     * Compatible con PostgreSQL y SQLite (testing).
+     *
+     * @param array{
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     campo_fecha?: 'creacion'|'finalizacion'
+     * } $filtros
+     */
+    private function aplicarFiltroFechas(QueryBuilder $query, array $filtros): void
+    {
+        $fechaDesde = $filtros['fecha_desde'] ?? null;
+        $fechaHasta = $filtros['fecha_hasta'] ?? null;
+
+        if ($fechaDesde === null && $fechaHasta === null) {
+            return;
+        }
+
+        $desde = $fechaDesde !== null ? $fechaDesde . ' 00:00:00' : null;
+        $hasta = $fechaHasta !== null ? $fechaHasta . ' 23:59:59' : null;
+        $campoFecha = $filtros['campo_fecha'] ?? 'creacion';
+
+        if ($campoFecha === 'finalizacion') {
+            $query->whereIn('ue.estado', self::ESTADOS_FINALIZADOS);
+
+            if ($desde !== null) {
+                $query->where('ue.estado_at', '>=', $desde);
+            }
+            if ($hasta !== null) {
+                $query->where('ue.estado_at', '<=', $hasta);
+            }
+
+            return;
+        }
+
+        if ($desde !== null) {
+            $query->where('pedidos.created_at', '>=', $desde);
+        }
+        if ($hasta !== null) {
+            $query->where('pedidos.created_at', '<=', $hasta);
+        }
     }
 
     private function subqueryPagosPorPedido(): QueryBuilder

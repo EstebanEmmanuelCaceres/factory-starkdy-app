@@ -21,3 +21,21 @@ Schedule::command('tiendanube:sincronizar-productos')
     ->withoutOverlapping(30)
     ->runInBackground()
     ->when(fn () => config('services.tiendanube.store_id') && config('services.tiendanube.access_token'));
+
+// Reproceso de eventos de WhatsApp pendientes (sin worker de colas)
+Schedule::command('whatsapp:reprocesar')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+
+// Sincronización de catálogo de anuncios e insights de Meta Marketing API
+Schedule::command('meta:sincronizar-anuncios')
+    ->dailyAt('05:30')
+    ->timezone('America/Argentina/Buenos_Aires')
+    ->withoutOverlapping(30)
+    ->when(fn () => config('services.meta.system_user_token') && config('services.meta.ad_account_id'));
+
+Schedule::command('meta:sincronizar-insights')
+    ->dailyAt('06:00')
+    ->timezone('America/Argentina/Buenos_Aires')
+    ->withoutOverlapping(30)
+    ->when(fn () => config('services.meta.system_user_token') && config('services.meta.ad_account_id'));
