@@ -39,12 +39,12 @@ class ClienteService
         $filas = $this->clienteRepository->obtenerConSaldosPendientes($filtros, $vendedorId);
         $clienteIds = $filas->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-        $pedidosPorCliente = $this->clienteRepository
-            ->obtenerPedidosDeSaldosPorClientes($clienteIds, $vendedorId)
-            ->groupBy('cliente_id');
+        $pedidos = $this->clienteRepository->obtenerPedidosDeSaldosPorClientes($clienteIds, $vendedorId);
+        $pedidoIds = $pedidos->pluck('id')->map(fn ($id) => (int) $id)->all();
 
+        $pedidosPorCliente = $pedidos->groupBy('cliente_id');
         $pagosPorCliente = $this->clienteRepository
-            ->obtenerPagosDeSaldosPorClientes($clienteIds, $vendedorId)
+            ->obtenerPagosDeSaldosPorPedidos($pedidoIds)
             ->groupBy('cliente_id');
 
         $clientes = [];

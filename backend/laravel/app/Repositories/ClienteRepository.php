@@ -152,28 +152,23 @@ class ClienteRepository
     }
 
     /**
-     * Pagos confirmados ('pagado') pertenecientes a ventas válidas de los clientes indicados,
-     * en una sola query (sin N+1) y respetando el alcance del vendedor.
+     * Pagos confirmados ('pagado') pertenecientes a los pedidos válidos ya resueltos,
+     * evitando volver a evaluar el historial de estados.
      *
-     * @param list<int> $clienteIds
+     * @param list<int> $pedidoIds
      * @return Collection<int, object>
      */
-    public function obtenerPagosDeSaldosPorClientes(array $clienteIds, ?int $vendedorId = null): Collection
+    public function obtenerPagosDeSaldosPorPedidos(array $pedidoIds): Collection
     {
-        if (empty($clienteIds)) {
+        if (empty($pedidoIds)) {
             return collect();
         }
 
         return Pago::query()
             ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
-            ->leftJoinSub($this->subqueryUltimoEstado(), 'ue', 'ue.pedido_id', '=', 'pedidos.id')
             ->leftJoin('users as vendedores', 'vendedores.id', '=', 'pagos.vendedor_id')
             ->where('pagos.estado', Pago::ESTADO_PAGADO)
-            ->whereNull('pedidos.deleted_at')
-            ->where('pedidos.tipo', Pedido::TIPO_VENTA)
-            ->whereIn('pedidos.cliente_id', $clienteIds)
-            ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
-            ->when($vendedorId !== null, fn ($q) => $q->where('pedidos.user_id', $vendedorId))
+            ->whereIn('pagos.pedido_id', $pedidoIds)
             ->select([
                 'pagos.id',
                 'pagos.pedido_id',
@@ -203,16 +198,23 @@ class ClienteRepository
     }
 
     /**
-     * Último registro de `pedido_historial_estado` por pedido (estado actual y timestamp).
+     * Último registro de `pedido_historial_estado` por pedido en una sola pasada O(N log N)
+     * usando ROW_NUMBER() en lugar de subconsulta correlacionada O(N²).
      * Compatible con PostgreSQL y SQLite (testing).
      */
     private function subqueryUltimoEstado(): QueryBuilder
     {
-        return DB::table('pedido_historial_estado as phe')
-            ->select(['phe.pedido_id', 'phe.estado', 'phe.created_at as estado_at'])
-            ->whereRaw(
-                'phe.id = (SELECT phe2.id FROM pedido_historial_estado phe2 '
-                . 'WHERE phe2.pedido_id = phe.pedido_id ORDER BY phe2.created_at DESC, phe2.id DESC LIMIT 1)'
-            );
+        $ranked = DB::table('pedido_historial_estado')
+            ->select([
+                'pedido_id',
+                'estado',
+                'created_at as estado_at',
+                DB::raw('ROW_NUMBER() OVER (PARTITION BY pedido_id ORDER BY created_at DESC, id DESC) as rn'),
+            ]);
+
+        return DB::query()
+            ->fromSub($ranked, 'phe_ranked')
+            ->where('rn', 1)
+            ->select(['pedido_id', 'estado', 'estado_at']);
     }
 }
