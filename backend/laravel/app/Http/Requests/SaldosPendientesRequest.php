@@ -29,6 +29,7 @@ class SaldosPendientesRequest extends FormRequest
     ];
 
     public const ESTADOS_VALIDOS = [
+        'activos',
         'pendiente',
         'listo_para_produccion',
         'en_progreso',

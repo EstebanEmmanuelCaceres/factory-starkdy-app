@@ -26,13 +26,14 @@ import {
 
 const SALDOS_HISTORY_MODAL_ID = 'saldos-history'
 
-const ESTADOS_SALDOS_OPCIONES: SaldosEstadoFiltro[] = [
-  'pendiente',
-  'listo_para_produccion',
-  'en_progreso',
-  'completado',
-  'enviado',
-  'enviado_faltante',
+const ESTADOS_SALDOS_OPCIONES: { value: SaldosEstadoFiltro; label: string }[] = [
+  { value: 'activos', label: 'Estados Activos' },
+  { value: 'pendiente', label: PEDIDO_STATE_LABELS.pendiente },
+  { value: 'listo_para_produccion', label: PEDIDO_STATE_LABELS.listo_para_produccion },
+  { value: 'en_progreso', label: PEDIDO_STATE_LABELS.en_progreso },
+  { value: 'completado', label: PEDIDO_STATE_LABELS.completado },
+  { value: 'enviado', label: PEDIDO_STATE_LABELS.enviado },
+  { value: 'enviado_faltante', label: PEDIDO_STATE_LABELS.enviado_faltante },
 ]
 
 const ORDENAR_OPCIONES: { value: SaldosPendientesOrdenarPor; label: string }[] = [
@@ -482,9 +483,9 @@ function SaldosContent() {
                 className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none transition cursor-pointer"
               >
                 <option value="">Todos los estados</option>
-                {ESTADOS_SALDOS_OPCIONES.map((estado) => (
-                  <option key={estado} value={estado}>
-                    {estadoLabel(estado)}
+                {ESTADOS_SALDOS_OPCIONES.map((op) => (
+                  <option key={op.value} value={op.value}>
+                    {op.label}
                   </option>
                 ))}
               </select>

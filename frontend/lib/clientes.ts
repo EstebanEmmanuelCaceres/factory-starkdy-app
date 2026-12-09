@@ -181,6 +181,7 @@ export interface SaldosPendientesResumen {
 export type SaldosFechaCampo = 'creacion' | 'finalizacion'
 
 export type SaldosEstadoFiltro =
+  | 'activos'
   | 'pendiente'
   | 'listo_para_produccion'
   | 'en_progreso'

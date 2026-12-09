@@ -482,6 +482,24 @@ class SaldosPendientesTest extends TestCase
         // Cliente Solo Enviado: un pedido enviado (debe 80k)
         $this->crearPedido($clienteSoloEnviado, $this->vendedorA, 'PD-EST-3', 80000, 'enviado');
 
+        // Filtrar por estado=activos -> excluye completado, finalizado, cancelado, enviado y enviado_faltante
+        // Solo debe incluir Cliente Mixto con su pedido en_progreso (PD-EST-1: 50k - 20k = 30k)
+        $respActivos = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=activos')
+            ->assertOk();
+
+        $this->assertCount(1, $respActivos->json('data'));
+        $this->assertSame($clienteMixto->id, $respActivos->json('data.0.id'));
+        $this->assertEquals(50000.0, $respActivos->json('data.0.total_pedidos'));
+        $this->assertEquals(20000.0, $respActivos->json('data.0.total_pagado'));
+        $this->assertEquals(30000.0, $respActivos->json('data.0.saldo_pendiente'));
+        $this->assertCount(1, $respActivos->json('data.0.pedidos'));
+        $this->assertSame('PD-EST-1', $respActivos->json('data.0.pedidos.0.codigo'));
+        $this->assertCount(1, $respActivos->json('data.0.pagos'));
+        $this->assertSame('PD-EST-1', $respActivos->json('data.0.pagos.0.pedido_codigo'));
+        $respActivos->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respActivos->assertJsonPath('meta.resumen.total_saldo_pendiente', 30000);
+
         // Filtrar por estado=completado -> solo Cliente Mixto con su pedido completado (60k) y su pago (40k)
         $respComp = $this->actingAs($this->vendedorA)
             ->getJson('/api/clientes/saldos-pendientes?estado=completado')
