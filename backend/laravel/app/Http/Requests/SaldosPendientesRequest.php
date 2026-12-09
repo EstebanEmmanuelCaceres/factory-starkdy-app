@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -22,6 +23,11 @@ class SaldosPendientesRequest extends FormRequest
         'ultima_finalizacion',
     ];
 
+    public const CAMPOS_FECHA = [
+        'creacion',
+        'finalizacion',
+    ];
+
     public function authorize(): bool
     {
         $roleSlug = $this->user()?->role?->slug;
@@ -36,8 +42,14 @@ class SaldosPendientesRequest extends FormRequest
     {
         return [
             'search' => 'nullable|string|max:100',
+            'vendedor_id' => 'nullable|integer|exists:users,id',
             'ordenar_por' => 'nullable|string|in:' . implode(',', self::CAMPOS_ORDEN),
             'direccion' => 'nullable|string|in:asc,desc',
+            'fecha_desde' => 'nullable|date',
+            'fecha_hasta' => $this->filled('fecha_desde')
+                ? 'nullable|date|after_or_equal:fecha_desde'
+                : 'nullable|date',
+            'campo_fecha' => 'nullable|string|in:' . implode(',', self::CAMPOS_FECHA),
         ];
     }
 
@@ -48,25 +60,49 @@ class SaldosPendientesRequest extends FormRequest
     {
         return [
             'search.max' => 'La búsqueda no puede superar los 100 caracteres.',
+            'vendedor_id.integer' => 'El vendedor seleccionado no es válido.',
+            'vendedor_id.exists' => 'El vendedor seleccionado no existe.',
             'ordenar_por.in' => 'El criterio de ordenamiento seleccionado no es válido.',
             'direccion.in' => 'La dirección de ordenamiento debe ser asc o desc.',
+            'fecha_desde.date' => 'La fecha desde no tiene un formato válido.',
+            'fecha_hasta.date' => 'La fecha hasta no tiene un formato válido.',
+            'fecha_hasta.after_or_equal' => 'La fecha hasta debe ser igual o posterior a la fecha desde.',
+            'campo_fecha.in' => 'El tipo de fecha seleccionado no es válido.',
         ];
     }
 
     /**
      * Filtros validados y normalizados para ClienteService.
      *
-     * @return array{search: ?string, ordenar_por: string, direccion: 'asc'|'desc'}
+     * @return array{
+     *     search: ?string,
+     *     vendedor_id: ?int,
+     *     ordenar_por: string,
+     *     direccion: 'asc'|'desc',
+     *     fecha_desde: ?string,
+     *     fecha_hasta: ?string,
+     *     campo_fecha: 'creacion'|'finalizacion'
+     * }
      */
     public function filtros(): array
     {
         $validated = $this->validated();
         $search = isset($validated['search']) ? trim((string) $validated['search']) : '';
+        $fechaDesde = !empty($validated['fecha_desde'])
+            ? Carbon::parse((string) $validated['fecha_desde'])->toDateString()
+            : null;
+        $fechaHasta = !empty($validated['fecha_hasta'])
+            ? Carbon::parse((string) $validated['fecha_hasta'])->toDateString()
+            : null;
 
         return [
             'search' => $search !== '' ? $search : null,
+            'vendedor_id' => isset($validated['vendedor_id']) ? (int) $validated['vendedor_id'] : null,
             'ordenar_por' => $validated['ordenar_por'] ?? 'saldo_pendiente',
             'direccion' => ($validated['direccion'] ?? 'desc') === 'asc' ? 'asc' : 'desc',
+            'fecha_desde' => $fechaDesde,
+            'fecha_hasta' => $fechaHasta,
+            'campo_fecha' => ($validated['campo_fecha'] ?? 'creacion') === 'finalizacion' ? 'finalizacion' : 'creacion',
         ];
     }
 }

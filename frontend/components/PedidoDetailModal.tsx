@@ -803,9 +803,21 @@ export default function PedidoDetailModal({
 
                 {currentPedido.fecha_entrega && (
                   <p className="text-xs text-slate-400">
-                    Fecha de entrega:{' '}
+                    Fecha de vencimiento:{' '}
                     <span className="text-slate-200 font-bold">
                       {new Date(currentPedido.fecha_entrega + 'T00:00:00').toLocaleDateString('es-AR', {
+                        day: '2-digit',
+                        month: 'short'
+                      })}
+                    </span>
+                  </p>
+                )}
+
+                {['enviado', 'enviado_faltante'].includes(currentPedido.estado) && currentPedido.fecha_envio && (
+                  <p className="text-xs text-slate-400">
+                    Fecha de envío:{' '}
+                    <span className="text-emerald-300 font-bold">
+                      {new Date(currentPedido.fecha_envio).toLocaleDateString('es-AR', {
                         day: '2-digit',
                         month: 'short'
                       })}

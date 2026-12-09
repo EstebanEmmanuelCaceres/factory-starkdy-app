@@ -95,6 +95,12 @@ export type SaldosPendientesOrdenarPor =
   | 'ultimo_pedido'
   | 'ultima_finalizacion'
 
+export interface PedidoProductoSaldoPendiente {
+  nombre: string
+  cantidad: number
+  atributos?: Record<string, string | number | boolean | null> | null
+}
+
 export interface PedidoSaldoPendiente {
   id: number
   codigo: string
@@ -104,6 +110,8 @@ export interface PedidoSaldoPendiente {
   saldo_pendiente: number
   created_at: string | null
   fecha_finalizacion: string | null
+  productos?: PedidoProductoSaldoPendiente[]
+  responsables?: string[]
 }
 
 export interface PagoSaldoPendiente {
@@ -143,10 +151,16 @@ export interface SaldosPendientesResumen {
   total_saldo_pendiente: number
 }
 
+export type SaldosFechaCampo = 'creacion' | 'finalizacion'
+
 export interface SaldosPendientesFilters {
   search?: string
+  vendedor_id?: number
   ordenar_por?: SaldosPendientesOrdenarPor
   direccion?: 'asc' | 'desc'
+  fecha_desde?: string
+  fecha_hasta?: string
+  campo_fecha?: SaldosFechaCampo
 }
 
 export async function fetchSaldosPendientes(

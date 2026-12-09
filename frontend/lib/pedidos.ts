@@ -136,6 +136,8 @@ export interface Pedido {
   remito_exists?: boolean
   // true si el pedido ya tiene su guía de envío en PDF cargada (listado y detalle)
   guia_exists?: boolean
+  // Fecha en la que el pedido pasó a estado enviado / enviado_faltante (ISO string o null)
+  fecha_envio?: string | null
   created_at: string
   updated_at: string
   cliente?: Cliente

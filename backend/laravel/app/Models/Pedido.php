@@ -92,6 +92,7 @@ class Pedido extends Model
 
     protected $appends = [
         'estado',
+        'fecha_envio',
         'monto_pagado',
         'saldo_pendiente',
         'porcentaje_pagado',
@@ -286,6 +287,19 @@ class Pedido extends Model
     public function getEstadoAttribute(): string
     {
         return $this->ultimoEstado?->estado ?? 'pendiente';
+    }
+
+    /**
+     * Fecha en la que el pedido pasó a estado enviado / enviado_faltante (null si no está enviado).
+     */
+    public function getFechaEnvioAttribute(): ?string
+    {
+        $ultimo = $this->ultimoEstado;
+        if (!$ultimo || !in_array($ultimo->estado, ['enviado', 'enviado_faltante'], true)) {
+            return null;
+        }
+
+        return $ultimo->created_at?->toISOString();
     }
 
     public function setEstadoAttribute(?string $value): void
