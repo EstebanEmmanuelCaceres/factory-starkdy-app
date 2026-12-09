@@ -50,6 +50,14 @@ class PedidoRepository
     }
 
     /**
+     * Pedido con lo mínimo para decidir si alguien tiene acceso a su guía: id, vendedor y código.
+     */
+    public function buscarParaGuia(int $id): ?Pedido
+    {
+        return Pedido::query()->select('id', 'user_id', 'codigo')->find($id);
+    }
+
+    /**
      * Pedido con lo justo para armar su remito: código, cliente y líneas con el producto y sus atributos.
      */
     public function buscarParaRemito(int $id): ?Pedido

@@ -199,6 +199,14 @@ class Pedido extends Model
     }
 
     /**
+     * Guía de envío en PDF cargada en el pedido (una por pedido). Para saber si existe usar withExists('guia').
+     */
+    public function guia(): HasOne
+    {
+        return $this->hasOne(Guia::class, 'pedido_id');
+    }
+
+    /**
      * Remito en PDF ya generado (uno por pedido). Para saber si existe usar withExists('remito').
      */
     public function remito(): HasOne
@@ -238,6 +246,14 @@ class Pedido extends Model
     public function scopeDeReposicion(Builder $query): Builder
     {
         return $query->where('pedidos.tipo', self::TIPO_REPOSICION);
+    }
+
+    /**
+     * Scope: pedidos cuyo último estado no es 'cancelado'.
+     */
+    public function scopeNoCancelados(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('ultimoEstado', fn(Builder $q) => $q->where('estado', 'cancelado'));
     }
 
     /**
