@@ -6,7 +6,7 @@ import { useModal } from '@/components/Modal/context/ModalContext'
 import Field from '@/components/Field'
 import ClientQuickPasteBox from '@/components/ClientQuickPasteBox'
 import { type ParsedClienteData } from '@/lib/parseClienteText'
-import { getCliente, updateCliente, type Cliente, type UpdateClienteInput } from '@/lib/clientes'
+import { CLIENTE_RUBROS, getCliente, updateCliente, type Cliente, type UpdateClienteInput } from '@/lib/clientes'
 
 export const CLIENT_DETAIL_MODAL_ID = 'cliente-detail'
 
@@ -46,6 +46,7 @@ const CAMPOS: CampoCliente[] = [
 interface ClientFormState {
   nombre_cliente: string
   nombre_empresa: string
+  rubro: string
   telefono: string
   email: string
   dni: string
@@ -61,6 +62,7 @@ function clienteToFormState(cliente: Cliente): ClientFormState {
   return {
     nombre_cliente: cliente.nombre_cliente || '',
     nombre_empresa: cliente.nombre_empresa || '',
+    rubro: cliente.rubro || '',
     telefono: cliente.telefono || '',
     email: cliente.email || '',
     dni: cliente.dni || '',
@@ -202,6 +204,7 @@ export default function ClientDetailModal({
     }
 
     const emailValue = formData.email.trim() || null
+    const rubroValue = formData.rubro.trim() || null
     const dniValue = formData.dni.trim() || null
     const localidadValue = formData.localidad.trim() || null
     const provinciaValue = formData.provincia.trim() || null
@@ -211,6 +214,7 @@ export default function ClientDetailModal({
     const payload: UpdateClienteInput = {}
     if (nombreCliente !== (cliente.nombre_cliente || '')) payload.nombre_cliente = nombreCliente
     if (nombreEmpresa !== (cliente.nombre_empresa || '')) payload.nombre_empresa = nombreEmpresa
+    if (!shippingOnly && rubroValue !== (cliente.rubro || null)) payload.rubro = rubroValue
     if (telefono !== (cliente.telefono || '')) payload.telefono = telefono
     if (emailValue !== (cliente.email || null)) payload.email = emailValue
     if (dniValue !== (cliente.dni || null)) payload.dni = dniValue
@@ -318,6 +322,37 @@ export default function ClientDetailModal({
                 className={campo.fullWidth ? 'sm:col-span-2' : 'col-span-1'}
               />
             ))}
+
+            {/* Rubro */}
+            {!shippingOnly && (
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Rubro
+                </label>
+                {isEditing ? (
+                  <select
+                    disabled={saving}
+                    value={formData.rubro}
+                    onChange={(e) => handleFieldChange('rubro', e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500 transition disabled:opacity-60"
+                  >
+                    <option value="">Seleccionar...</option>
+                    {CLIENTE_RUBROS.map((rubro) => (
+                      <option key={rubro} value={rubro}>
+                        {rubro}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    disabled
+                    value={cliente.rubro || 'No especificado'}
+                    className="w-full bg-slate-950/50 border border-slate-850 rounded-lg px-3.5 py-2 text-xs text-slate-300 focus:outline-none cursor-not-allowed opacity-80"
+                  />
+                )}
+              </div>
+            )}
 
             {/* Estado de Crédito / Límite */}
             {!shippingOnly && (

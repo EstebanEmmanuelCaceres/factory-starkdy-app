@@ -4,6 +4,7 @@ export interface Cliente {
   id: number
   nombre_cliente: string
   nombre_empresa: string
+  rubro: string | null
   email: string | null
   telefono: string | null
   dni: string | null
@@ -22,6 +23,7 @@ export interface Cliente {
 export interface CreateClienteInput {
   nombre_cliente: string
   nombre_empresa: string
+  rubro: string
   email?: string | null
   telefono: string
   dni?: string | null
@@ -38,6 +40,7 @@ export interface CreateClienteInput {
 export interface UpdateClienteInput {
   nombre_cliente?: string
   nombre_empresa?: string
+  rubro?: string | null
   email?: string | null
   telefono?: string
   dni?: string | null

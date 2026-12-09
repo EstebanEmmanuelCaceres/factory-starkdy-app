@@ -91,6 +91,7 @@ class PedidoAtribucionTest extends TestCase
             'cliente' => [
                 'nombre_cliente' => 'Lucía',
                 'nombre_empresa' => 'Lucía Motors',
+                'rubro' => 'Automotor',
                 'telefono' => '011 15-1234-5678',
             ],
             'codigo' => 'PED-API-001',
@@ -267,6 +268,7 @@ class PedidoAtribucionTest extends TestCase
             'cliente' => [
                 'nombre_cliente' => 'Sofía Otro Nombre',
                 'nombre_empresa' => 'Otra Empresa',
+                'rubro' => 'Comercio y retail',
                 'telefono' => '+54 9 11 9999 8888',
             ],
             'codigo' => 'PED-TEL-001',

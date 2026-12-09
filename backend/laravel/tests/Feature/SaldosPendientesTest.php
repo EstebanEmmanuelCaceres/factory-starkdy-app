@@ -459,6 +459,78 @@ class SaldosPendientesTest extends TestCase
             ->assertJsonValidationErrors(['fecha_desde', 'fecha_hasta']);
     }
 
+    public function test_filtra_por_estado_y_recalcula_totales_pedidos_pagos_y_resumen(): void
+    {
+        $clienteMixto = Cliente::create([
+            'nombre_cliente' => 'Cliente Mixto',
+            'nombre_empresa' => 'Mixto SA',
+            'telefono' => '4040',
+        ]);
+        $clienteSoloEnviado = Cliente::create([
+            'nombre_cliente' => 'Cliente Enviado',
+            'nombre_empresa' => 'Enviado SA',
+            'telefono' => '5050',
+        ]);
+
+        // Cliente Mixto: un pedido en_progreso (debe 30k) y otro completado (debe 60k)
+        $pEnProgreso = $this->crearPedido($clienteMixto, $this->vendedorA, 'PD-EST-1', 50000, 'en_progreso');
+        $this->crearPago($pEnProgreso, 20000, 'pagado', $this->vendedorA);
+
+        $pCompletado = $this->crearPedido($clienteMixto, $this->vendedorA, 'PD-EST-2', 100000, 'completado');
+        $this->crearPago($pCompletado, 40000, 'pagado', $this->vendedorA);
+
+        // Cliente Solo Enviado: un pedido enviado (debe 80k)
+        $this->crearPedido($clienteSoloEnviado, $this->vendedorA, 'PD-EST-3', 80000, 'enviado');
+
+        // Filtrar por estado=completado -> solo Cliente Mixto con su pedido completado (60k) y su pago (40k)
+        $respComp = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=completado')
+            ->assertOk();
+
+        $this->assertCount(1, $respComp->json('data'));
+        $this->assertSame($clienteMixto->id, $respComp->json('data.0.id'));
+        $this->assertEquals(100000.0, $respComp->json('data.0.total_pedidos'));
+        $this->assertEquals(40000.0, $respComp->json('data.0.total_pagado'));
+        $this->assertEquals(60000.0, $respComp->json('data.0.saldo_pendiente'));
+        $this->assertCount(1, $respComp->json('data.0.pedidos'));
+        $this->assertSame('PD-EST-2', $respComp->json('data.0.pedidos.0.codigo'));
+        $this->assertCount(1, $respComp->json('data.0.pagos'));
+        $this->assertSame('PD-EST-2', $respComp->json('data.0.pagos.0.pedido_codigo'));
+        $respComp->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respComp->assertJsonPath('meta.resumen.total_saldo_pendiente', 60000);
+
+        // Filtrar por estado=enviado -> solo Cliente Enviado (80k)
+        $respEnv = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=enviado')
+            ->assertOk();
+
+        $this->assertCount(1, $respEnv->json('data'));
+        $this->assertSame($clienteSoloEnviado->id, $respEnv->json('data.0.id'));
+        $this->assertEquals(80000.0, $respEnv->json('data.0.saldo_pendiente'));
+        $respEnv->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respEnv->assertJsonPath('meta.resumen.total_saldo_pendiente', 80000);
+
+        // Estado sin coincidencias devuelve lista vacía y resumen en 0
+        $respPend = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=pendiente')
+            ->assertOk();
+
+        $this->assertCount(0, $respPend->json('data'));
+        $respPend->assertJsonPath('meta.resumen.total_clientes', 0);
+        $respPend->assertJsonPath('meta.resumen.total_saldo_pendiente', 0);
+
+        // Validación 422 para estados inválidos o cancelado
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=cancelado')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['estado']);
+
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=invalido')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['estado']);
+    }
+
     public function test_roles_no_autorizados_reciben_403(): void
     {
         $this->actingAs($this->operario)

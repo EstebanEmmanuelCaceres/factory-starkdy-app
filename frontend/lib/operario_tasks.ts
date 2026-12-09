@@ -36,8 +36,13 @@ export async function uncompleteOperarioTask(id: number): Promise<{
   return data.data
 }
 
-export async function fetchOperarioHistorial(): Promise<ResponsableEtapa[]> {
-  const { data } = await api.get<{ status: string; data: ResponsableEtapa[] }>('/operario/historial')
+export async function fetchOperarioHistorial(params?: {
+  fecha_desde?: string
+  fecha_hasta?: string
+}): Promise<ResponsableEtapa[]> {
+  const { data } = await api.get<{ status: string; data: ResponsableEtapa[] }>('/operario/historial', {
+    params,
+  })
   return data.data
 }
 

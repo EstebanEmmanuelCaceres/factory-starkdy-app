@@ -28,11 +28,12 @@ class ResponsableEtapaController extends Controller
     {
         $query = ResponsableEtapa::with([
             'pedido.cliente',
+            'pedido.lineas:id,pedido_id,producto_id,cantidad',
             'pedido.imagenes',
             'pedido.imagenPrincipal',
             'etapaProducto.producto.imagenes',
             'etapaProducto.producto.imagenPrincipal',
-            'etapaProducto.etapa',
+            'etapaProducto.etapa.categorias',
             'etapaProducto.dependencias:etapas_productos.id',
             'user'
         ]);
@@ -89,20 +90,43 @@ class ResponsableEtapaController extends Controller
             });
         }
 
-        $asignaciones = $query->orderBy('created_at', 'asc')->get();
+        if ($request->input('estado') === 'completado') {
+            $asignaciones = $query
+                ->orderByRaw('COALESCE(fecha_fin, updated_at) DESC')
+                ->orderBy('id', 'desc')
+                ->get();
+        } else {
+            $asignaciones = $query->orderBy('created_at', 'asc')->get();
+        }
 
         foreach ($asignaciones as $item) {
             $ep = $item->etapaProducto;
             if ($ep) {
                 $item->setAttribute('etapa', [
                     'id' => $ep->id,
+                    'etapa_id' => $ep->etapa_id,
                     'nombre' => $ep->etapa->nombre ?? '',
                     'orden' => $ep->orden,
                     'producto_id' => $ep->producto_id,
                     'producto' => $ep->producto,
+                    'categorias' => $ep->etapa?->categorias
+                        ?->map(fn($c) => ['id' => $c->id, 'nombre' => $c->nombre])
+                        ->values()
+                        ->all() ?? [],
                     // Para armar el flujo de etapas del pedido desde sus tareas (etapasDesdeTareas en el front)
                     'dependencias' => $ep->dependencias->map(fn($dep) => ['id' => $dep->id])->values(),
                 ]);
+
+                $cantidadProducto = null;
+                if ($item->pedido && $item->pedido->relationLoaded('lineas')) {
+                    $sum = (int) $item->pedido->lineas
+                        ->where('producto_id', $ep->producto_id)
+                        ->sum('cantidad');
+                    if ($sum > 0) {
+                        $cantidadProducto = $sum;
+                    }
+                }
+                $item->setAttribute('cantidad_producto', $cantidadProducto);
             }
         }
 

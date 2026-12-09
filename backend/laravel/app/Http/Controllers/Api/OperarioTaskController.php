@@ -299,18 +299,43 @@ class OperarioTaskController extends Controller
     /**
      * Consultar el historial de producción del operario autenticado.
      */
-    public function historial(): JsonResponse
+    public function historial(Request $request): JsonResponse
     {
         $userId = Auth::id();
 
-        $historial = ResponsableEtapa::with([
+        $query = ResponsableEtapa::with([
             'pedido.cliente',
+            'pedido.lineas:id,pedido_id,producto_id,cantidad',
             'etapaProducto.producto',
-            'etapaProducto.etapa'
+            'etapaProducto.etapa.categorias',
+            'user',
         ])
             ->where('user_id', $userId)
-            ->where('estado', 'completado')
-            ->orderBy('fecha_fin', 'desc')
+            ->where('estado', 'completado');
+
+        if ($request->filled('fecha_desde')) {
+            $desde = $request->input('fecha_desde');
+            $query->where(function ($q) use ($desde) {
+                $q->whereDate('fecha_fin', '>=', $desde)
+                    ->orWhere(function ($q2) use ($desde) {
+                        $q2->whereNull('fecha_fin')->whereDate('updated_at', '>=', $desde);
+                    });
+            });
+        }
+
+        if ($request->filled('fecha_hasta')) {
+            $hasta = $request->input('fecha_hasta');
+            $query->where(function ($q) use ($hasta) {
+                $q->whereDate('fecha_fin', '<=', $hasta)
+                    ->orWhere(function ($q2) use ($hasta) {
+                        $q2->whereNull('fecha_fin')->whereDate('updated_at', '<=', $hasta);
+                    });
+            });
+        }
+
+        $historial = $query
+            ->orderByRaw('COALESCE(fecha_fin, updated_at) DESC')
+            ->orderBy('id', 'desc')
             ->get();
 
         foreach ($historial as $task) {
@@ -318,11 +343,27 @@ class OperarioTaskController extends Controller
             if ($ep) {
                 $task->setAttribute('etapa', [
                     'id' => $ep->id,
+                    'etapa_id' => $ep->etapa_id,
                     'nombre' => $ep->etapa->nombre ?? '',
                     'orden' => $ep->orden,
                     'producto_id' => $ep->producto_id,
                     'producto' => $ep->producto,
+                    'categorias' => $ep->etapa?->categorias
+                        ?->map(fn($c) => ['id' => $c->id, 'nombre' => $c->nombre])
+                        ->values()
+                        ->all() ?? [],
                 ]);
+
+                $cantidadProducto = null;
+                if ($task->pedido && $task->pedido->relationLoaded('lineas')) {
+                    $sum = (int) $task->pedido->lineas
+                        ->where('producto_id', $ep->producto_id)
+                        ->sum('cantidad');
+                    if ($sum > 0) {
+                        $cantidadProducto = $sum;
+                    }
+                }
+                $task->setAttribute('cantidad_producto', $cantidadProducto);
             }
         }
 

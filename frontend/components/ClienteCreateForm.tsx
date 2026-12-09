@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import ClientQuickPasteBox from '@/components/ClientQuickPasteBox'
 import { type ParsedClienteData } from '@/lib/parseClienteText'
-import { createCliente, type Cliente } from '@/lib/clientes'
+import { CLIENTE_RUBROS, createCliente, type Cliente } from '@/lib/clientes'
 
 interface ClienteCreateFormProps {
   /** Texto inicial para el nombre del cliente (ej. lo que se escribió en el buscador) */
@@ -29,6 +29,7 @@ export default function ClienteCreateForm({
   const [form, setForm] = useState({
     nombre_cliente: initialNombre,
     nombre_empresa: '',
+    rubro: '',
     email: '',
     telefono: '',
     dni: '',
@@ -72,11 +73,16 @@ export default function ClienteCreateForm({
     e.preventDefault()
     e.stopPropagation()
     setError('')
+    if (!form.rubro.trim()) {
+      setError('Debe seleccionar un rubro.')
+      return
+    }
     setSaving(true)
     try {
       const created = await createCliente({
         nombre_cliente: form.nombre_cliente.trim(),
         nombre_empresa: form.nombre_empresa.trim(),
+        rubro: form.rubro.trim(),
         email: form.email.trim() || null,
         telefono: form.telefono.trim(),
         dni: form.dni.trim() || null,
@@ -149,6 +155,23 @@ export default function ClienteCreateForm({
             </span>
           )}
         </div>
+      </div>
+
+      <div>
+        <label className={labelClass}>Rubro *</label>
+        <select
+          required
+          value={form.rubro}
+          onChange={(e) => set('rubro', e.target.value)}
+          className={inputClass}
+        >
+          <option value="">Seleccionar...</option>
+          {CLIENTE_RUBROS.map((rubro) => (
+            <option key={rubro} value={rubro}>
+              {rubro}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

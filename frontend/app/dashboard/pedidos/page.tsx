@@ -34,7 +34,7 @@ import {
   type Pago,
   type ComentarioPedido
 } from '@/lib/pedidos'
-import { fetchClientes, createCliente as createNewClient, type Cliente } from '@/lib/clientes'
+import { CLIENTE_RUBROS, fetchClientes, createCliente as createNewClient, type Cliente } from '@/lib/clientes'
 import { fetchProducts, type Product } from '@/lib/products'
 import { getStoredUser, fetchUsers, type User } from '@/lib/auth'
 import { fetchEtapas, topologicalSortEtapas, type Etapa } from '@/lib/entities/etapas'
@@ -209,6 +209,7 @@ function PedidosPageContent() {
   const [clienteFormData, setClienteFormData] = useState({
     nombre_cliente: '',
     nombre_empresa: '',
+    rubro: '',
     email: '',
     telefono: '',
     dni: '',
@@ -457,6 +458,7 @@ function PedidosPageContent() {
     setClienteFormData({
       nombre_cliente: '',
       nombre_empresa: '',
+      rubro: '',
       email: '',
       telefono: '',
       dni: '',
@@ -611,6 +613,7 @@ function PedidosPageContent() {
     setClienteFormData({
       nombre_cliente: '',
       nombre_empresa: '',
+      rubro: '',
       email: '',
       telefono: '',
       dni: '',
@@ -627,10 +630,15 @@ function PedidosPageContent() {
   const handleCreateClienteSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    if (!clienteFormData.rubro.trim()) {
+      setError('Debe seleccionar un rubro.')
+      return
+    }
     try {
       const payload = {
         nombre_cliente: clienteFormData.nombre_cliente.trim(),
         nombre_empresa: clienteFormData.nombre_empresa.trim(),
+        rubro: clienteFormData.rubro.trim(),
         email: clienteFormData.email?.trim() || null,
         telefono: clienteFormData.telefono.trim(),
         dni: clienteFormData.dni?.trim() || null,
@@ -649,6 +657,7 @@ function PedidosPageContent() {
       setClienteFormData({
         nombre_cliente: '',
         nombre_empresa: '',
+        rubro: '',
         email: '',
         telefono: '',
         dni: '',
@@ -679,9 +688,14 @@ function PedidosPageContent() {
   const handleWizardCreateClienteSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    if (!clienteFormData.rubro.trim()) {
+      setError('Debe seleccionar un rubro para el cliente.')
+      return
+    }
     const payload = {
       nombre_cliente: clienteFormData.nombre_cliente.trim(),
       nombre_empresa: clienteFormData.nombre_empresa.trim(),
+      rubro: clienteFormData.rubro.trim(),
       email: clienteFormData.email?.trim() || null,
       telefono: clienteFormData.telefono.trim(),
       dni: clienteFormData.dni?.trim() || null,
@@ -699,6 +713,7 @@ function PedidosPageContent() {
       id: 0,
       nombre_cliente: payload.nombre_cliente,
       nombre_empresa: payload.nombre_empresa,
+      rubro: payload.rubro,
       telefono: payload.telefono,
       email: payload.email,
       dni: payload.dni,
@@ -783,6 +798,7 @@ function PedidosPageContent() {
       setClienteFormData({
         nombre_cliente: '',
         nombre_empresa: '',
+        rubro: '',
         email: '',
         telefono: '',
         dni: '',
@@ -1957,6 +1973,25 @@ function PedidosPageContent() {
                     </span>
                   )}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                  Rubro *
+                </label>
+                <select
+                  required
+                  value={clienteFormData.rubro}
+                  onChange={(e) => setClienteFormData({ ...clienteFormData, rubro: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
+                >
+                  <option value="">Seleccionar...</option>
+                  {CLIENTE_RUBROS.map((rubro) => (
+                    <option key={rubro} value={rubro}>
+                      {rubro}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
