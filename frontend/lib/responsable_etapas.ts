@@ -13,6 +13,7 @@ export interface ResponsableEtapa {
   fecha_fin: string | null
   created_at: string
   updated_at: string
+  cantidad_producto?: number | null
   pedido?: Pedido
   etapa?: Etapa
   etapaProducto?: any

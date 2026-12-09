@@ -1,10 +1,35 @@
 import api from './api'
 import { type Pedido } from './pedidos'
 
+export const CLIENTE_RUBROS = [
+  'Automotor',
+  'Construcción e industria',
+  'Deportes y fitness',
+  'Comercio y retail',
+  'Gastronomía',
+  'Motos',
+  'Tecnología y servicios',
+  'Oficios y servicios técnicos',
+  'Agro',
+  'Salud',
+  'Transporte y logística',
+  'Servicios profesionales',
+  'Eventos y entretenimiento',
+  'Inmobiliarias',
+  'Turismo y hotelería',
+  'Belleza y estética',
+  'Educación',
+  'ONG, política y gobierno',
+  'Otro',
+] as const
+
+export type ClienteRubro = (typeof CLIENTE_RUBROS)[number]
+
 export interface Cliente {
   id: number
   nombre_cliente: string
   nombre_empresa: string
+  rubro: string | null
   email: string | null
   telefono: string | null
   dni: string | null
@@ -27,6 +52,7 @@ export interface Cliente {
 export interface CreateClienteInput {
   nombre_cliente: string
   nombre_empresa: string
+  rubro: string
   email?: string | null
   telefono: string
   dni?: string | null
@@ -43,6 +69,7 @@ export interface CreateClienteInput {
 export interface UpdateClienteInput {
   nombre_cliente?: string
   nombre_empresa?: string
+  rubro?: string | null
   email?: string | null
   telefono?: string
   dni?: string | null

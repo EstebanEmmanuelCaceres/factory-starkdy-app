@@ -10,6 +10,7 @@ use App\Services\ClienteService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Validation\Rule;
 
 class ClienteController extends Controller
 {
@@ -66,6 +67,7 @@ class ClienteController extends Controller
         $validator = Validator::make($request->all(), [
             'nombre_cliente' => 'required|string|max:255',
             'nombre_empresa' => 'required|string|max:255',
+            'rubro' => ['required', 'string', 'max:100', Rule::in(Cliente::RUBROS)],
             'email' => 'nullable|email|max:255|unique:clientes,email',
             'telefono' => 'required|string|max:50',
             'dni' => 'nullable|string|max:50',
@@ -77,6 +79,9 @@ class ClienteController extends Controller
             'valor_total' => 'nullable|numeric|min:0',
             'saldo' => 'nullable|numeric',
             'observaciones' => 'nullable|string',
+        ], [
+            'rubro.required' => 'Debe seleccionar un rubro.',
+            'rubro.in' => 'El rubro seleccionado no es válido.',
         ]);
 
         if ($validator->fails()) {
@@ -133,6 +138,7 @@ class ClienteController extends Controller
         $validator = Validator::make($request->all(), [
             'nombre_cliente' => 'sometimes|required|string|max:255',
             'nombre_empresa' => 'sometimes|required|string|max:255',
+            'rubro' => ['sometimes', 'nullable', 'string', 'max:100', Rule::in(Cliente::RUBROS)],
             'email' => 'sometimes|nullable|email|max:255|unique:clientes,email,' . $cliente->id,
             'telefono' => 'sometimes|required|string|max:50',
             'dni' => 'sometimes|nullable|string|max:50',
@@ -144,6 +150,8 @@ class ClienteController extends Controller
             'valor_total' => 'sometimes|nullable|numeric|min:0',
             'saldo' => 'sometimes|nullable|numeric',
             'observaciones' => 'sometimes|nullable|string',
+        ], [
+            'rubro.in' => 'El rubro seleccionado no es válido.',
         ]);
 
         if ($validator->fails()) {
