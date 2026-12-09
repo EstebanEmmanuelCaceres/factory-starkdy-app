@@ -23,6 +23,9 @@ class ClienteRepository
     private const ESTADOS_FINALIZADOS = ['completado', 'enviado', 'enviado_faltante'];
     private const ESTADOS_FINALIZADOS_SQL = "('completado', 'enviado', 'enviado_faltante')";
 
+    // Estados excluidos cuando se filtra por "activos" (misma definición que PedidoController::index).
+    private const ESTADOS_INACTIVOS = ['completado', 'finalizado', 'cancelado', 'enviado', 'enviado_faltante'];
+
     /**
      * Clientes con saldo pendiente > 0 calculado únicamente desde ventas válidas (no eliminadas,
      * no canceladas, excluyendo reposiciones) y pagos confirmados ('pagado').
@@ -277,6 +280,12 @@ class ClienteRepository
         $estado = $filtros['estado'] ?? null;
 
         if ($estado === null || $estado === '') {
+            return;
+        }
+
+        if ($estado === 'activos') {
+            $placeholders = implode(', ', array_fill(0, count(self::ESTADOS_INACTIVOS), '?'));
+            $query->whereRaw("COALESCE(ue.estado, 'pendiente') NOT IN ({$placeholders})", self::ESTADOS_INACTIVOS);
             return;
         }
 
