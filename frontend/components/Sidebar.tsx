@@ -77,6 +77,12 @@ const Icons = {
       <line x1="12" y1="19" x2="20" y2="19" />
     </svg>
   ),
+  campanias: () => (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 11l18-5v12L3 14v-3z" />
+      <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+    </svg>
+  ),
 }
 
 // ── Estructura de navegación ───────────────────────────────────────
@@ -92,6 +98,7 @@ const NAV_SECTIONS = [
       { id: 'despacho', label: 'Despacho', href: '/dashboard/despacho', Icon: Icons.despacho, available: true, roles: ['admin', 'encargado', 'vendedor'] },
       { id: 'usuarios', label: 'Usuarios', href: '/dashboard/usuarios', Icon: Icons.users, available: true, roles: ['admin'] },
       { id: 'cobros', label: 'Cobros', href: '/dashboard/cobros', Icon: Icons.saldos, available: true, roles: ['admin'] },
+      { id: 'campanias', label: 'Campañas', href: '/dashboard/campanias', Icon: Icons.campanias, available: true, roles: ['admin'] },
       { id: 'comandos', label: 'Comandos', href: '/dashboard/comandos', Icon: Icons.comandos, available: true, roles: ['admin'] },
       { id: 'saldos', label: 'Saldos Pendientes', href: '/dashboard/saldos', Icon: Icons.saldos, available: true, roles: ['vendedor', 'disenador', 'disenadora'] },
       { id: 'tareas', label: 'Mis Tareas', href: '/dashboard/tareas', Icon: Icons.orders, available: true, roles: ['operario', 'operator', 'admin', 'supervisor', 'encargado', 'disenador', 'disenadora'] },

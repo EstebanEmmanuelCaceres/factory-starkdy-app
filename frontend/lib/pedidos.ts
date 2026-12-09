@@ -57,6 +57,55 @@ export interface ProgresoPedido {
   productos: ProgresoProducto[]
 }
 
+export type CanalMarketing =
+  | 'ctwa'
+  | 'organico'
+  | 'tiendanube_web'
+  | 'local'
+  | 'recomendacion'
+  | 'otro'
+
+export type AtribucionTipo = 'auto' | 'manual' | 'sin_dato'
+
+export interface MetaCampaniaResumen {
+  id: string
+  nombre: string
+  estado?: string | null
+}
+
+export interface LeadAtribucionResumen {
+  id: number
+  canal: string
+  meta_ad_id: string | null
+  headline: string | null
+  recibido_at: string
+}
+
+export const CANAL_MARKETING_LABELS: Record<CanalMarketing | 'sin_dato', string> = {
+  ctwa: 'Meta Ads (WhatsApp)',
+  organico: 'WhatsApp orgánico',
+  tiendanube_web: 'Tiendanube Web',
+  local: 'Local',
+  recomendacion: 'Recomendación',
+  otro: 'Otro',
+  sin_dato: 'Sin dato',
+}
+
+export const ATRIBUCION_TIPO_LABELS: Record<AtribucionTipo, string> = {
+  auto: 'Automática',
+  manual: 'Manual',
+  sin_dato: 'Sin dato',
+}
+
+export const CANAL_MARKETING_OPTIONS: { value: CanalMarketing; label: string }[] = [
+  { value: 'ctwa', label: CANAL_MARKETING_LABELS.ctwa },
+  { value: 'organico', label: CANAL_MARKETING_LABELS.organico },
+  { value: 'tiendanube_web', label: CANAL_MARKETING_LABELS.tiendanube_web },
+  { value: 'local', label: CANAL_MARKETING_LABELS.local },
+  { value: 'recomendacion', label: CANAL_MARKETING_LABELS.recomendacion },
+  { value: 'otro', label: CANAL_MARKETING_LABELS.otro },
+]
+
 export interface Pedido {
   id: number
   cliente_id: number
@@ -70,9 +119,14 @@ export interface Pedido {
   descripcion?: string | null
   tipo_pago?: 'unico' | 'parcial'
   // Origen del pedido: 'manual' o 'tiendanube'
-  // TODO: Destacar en la UI los pedidos con origen === 'tiendanube' (ej. badge "Tiendanube" o tag en la tabla y filtros)
   origen?: string
   tiendanube_order_id?: string | null
+  // Atribución de marketing (Meta Ads / WhatsApp / manual)
+  canal_marketing?: CanalMarketing | null
+  meta_campania_id?: string | null
+  atribucion_tipo?: AtribucionTipo | null
+  meta_campania?: { id: string; nombre: string } | null
+  lead_atribucion?: LeadAtribucionResumen | null
   // 'reposicion' = pedido que se vuelve a hacer porque el original llegó mal (ver lib/entities/reposiciones)
   tipo?: 'venta' | 'reposicion'
   pedido_origen_id?: number | null
@@ -179,6 +233,9 @@ export interface PedidoFilters {
   fecha_desde?: string
   fecha_hasta?: string
   pago_estado?: string
+  canal_marketing?: string
+  meta_campania_id?: string
+  atribucion_tipo?: string
 }
 
 export async function fetchPedidos(filters?: PedidoFilters): Promise<Pedido[]> {
@@ -351,5 +408,22 @@ export async function fetchCompletadosSinDatos(): Promise<PedidoSinDatos[]> {
 
 export async function fetchPedidosDespacho(): Promise<Pedido[]> {
   const { data } = await api.get<{ status: string; data: Pedido[] }>('/pedidos/despacho')
+  return data.data
+}
+
+// ── Atribución de marketing y campañas de Meta ──────────────────
+export async function fetchCampanias(): Promise<MetaCampaniaResumen[]> {
+  const { data } = await api.get<{ status: string; data: MetaCampaniaResumen[] }>('/meta/campanias')
+  return data.data
+}
+
+export async function actualizarAtribucion(
+  pedidoId: number,
+  payload: { canal_marketing: CanalMarketing; meta_campania_id?: string | null },
+): Promise<Pedido> {
+  const { data } = await api.patch<{ status: string; data: Pedido }>(
+    `/pedidos/${pedidoId}/atribucion`,
+    payload,
+  )
   return data.data
 }

@@ -5,12 +5,20 @@ import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLin
 import { Modal } from '@/components/Modal/Modal'
 import {
   type Pedido,
+  type CanalMarketing,
+  type MetaCampaniaResumen,
+  CANAL_MARKETING_LABELS,
+  CANAL_MARKETING_OPTIONS,
+  ATRIBUCION_TIPO_LABELS,
   getPedido,
   updatePedido,
+  fetchCampanias,
+  actualizarAtribucion,
   completarEtapasProducto,
   regenerarEtapasProducto,
   isPedidoPagoCompletado
 } from '@/lib/pedidos'
+import PedidoOrigenBadge from '@/components/PedidoOrigenBadge'
 import PedidoComentarios from '@/components/PedidoComentarios'
 import { topologicalSortEtapas, type Etapa } from '@/lib/entities/etapas'
 import ProgressBar from '@/components/ProgressBar'
@@ -83,6 +91,15 @@ export default function PedidoDetailModal({
   const [coverIndex, setCoverIndex] = useState(0)
   const [isLightboxOpen, setIsLightboxOpen] = useState(false)
 
+  // Estados para edición de Origen y Atribución
+  const [isEditingAtribucion, setIsEditingAtribucion] = useState(false)
+  const [atribucionCanal, setAtribucionCanal] = useState<CanalMarketing>('organico')
+  const [atribucionCampaniaId, setAtribucionCampaniaId] = useState('')
+  const [asociarCampania, setAsociarCampania] = useState(false)
+  const [campanias, setCampanias] = useState<MetaCampaniaResumen[]>([])
+  const [loadingCampanias, setLoadingCampanias] = useState(false)
+  const [savingAtribucion, setSavingAtribucion] = useState(false)
+
   // Pila de modales: el detalle del pedido y, encima, el del cliente
   const { open: openModal, close: closeModal } = useModalContext()
   const [clientIdForModal, setClientIdForModal] = useState<number | null>(null)
@@ -114,6 +131,7 @@ export default function PedidoDetailModal({
   useEffect(() => {
     setCoverIndex(0)
     setIsLightboxOpen(false)
+    setIsEditingAtribucion(false)
   }, [pedido?.id, isOpen])
 
   // Cargar pedido completo y sus tareas (de las tareas salen las etapas)
@@ -155,11 +173,11 @@ export default function PedidoDetailModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, pedido?.id])
 
+  const storedUser = getStoredUser()
   const userRole = (() => {
-    const u = getStoredUser()
-    if (!u || !u.role) return ''
-    if (typeof u.role === 'string') return u.role
-    return (u.role as any).slug || ''
+    if (!storedUser || !storedUser.role) return ''
+    if (typeof storedUser.role === 'string') return storedUser.role
+    return (storedUser.role as any).slug || ''
   })()
   const isOperario = userRole === 'operario' || userRole === 'operator'
   const isVendedor = userRole === 'vendedor'
@@ -171,6 +189,10 @@ export default function PedidoDetailModal({
   const canViewFinancials = !isOperario && !isEncargado && userRole !== 'disenadora' && userRole !== 'disenador'
   // Operarios y administradores/encargados pueden accionar etapas; los vendedores solo ven el estado
   const canManageStages = !isVendedor
+  // Admin o el vendedor dueño del pedido pueden corregir canal y campaña de atribución
+  const canEditAtribucion = Boolean(
+    isAdmin || (isVendedor && storedUser?.id !== undefined && currentPedido?.user_id === storedUser.id)
+  )
 
   if (!isOpen || !currentPedido) return null
 
@@ -203,6 +225,49 @@ export default function PedidoDetailModal({
       showNotification('Descripción actualizada')
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al guardar la descripción')
+    }
+  }
+
+  const handleStartEditAtribucion = async () => {
+    if (!canEditAtribucion || !currentPedido) return
+    setAtribucionCanal(currentPedido.canal_marketing || 'organico')
+    setAtribucionCampaniaId(currentPedido.meta_campania_id || '')
+    setAsociarCampania(Boolean(currentPedido.meta_campania_id))
+    setIsEditingAtribucion(true)
+
+    if (campanias.length === 0) {
+      setLoadingCampanias(true)
+      try {
+        const list = await fetchCampanias()
+        setCampanias(list)
+      } catch (err) {
+        console.error('Error al cargar campañas de Meta:', err)
+      } finally {
+        setLoadingCampanias(false)
+      }
+    }
+  }
+
+  const handleSaveAtribucion = async () => {
+    if (!canEditAtribucion || !currentPedido || savingAtribucion) return
+    try {
+      setError('')
+      setSavingAtribucion(true)
+      const campaniaToSend =
+        atribucionCanal === 'ctwa' || asociarCampania ? atribucionCampaniaId || null : null
+      const updated = await actualizarAtribucion(currentPedido.id, {
+        canal_marketing: atribucionCanal,
+        meta_campania_id: campaniaToSend,
+      })
+      currentPedidoRef.current = updated
+      setCurrentPedido(updated)
+      if (onUpdatePedido) onUpdatePedido(updated)
+      setIsEditingAtribucion(false)
+      showNotification('Atribución actualizada correctamente')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al actualizar la atribución')
+    } finally {
+      setSavingAtribucion(false)
     }
   }
 
@@ -861,6 +926,186 @@ export default function PedidoDetailModal({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
           {/* Columna Izquierda (8 cols) */}
           <div className="md:col-span-8 space-y-6 text-left">
+            {/* Sección: Origen y Atribución */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <span>📣</span> Origen y Atribución
+                </h3>
+                {canEditAtribucion && !isEditingAtribucion && (
+                  <button
+                    type="button"
+                    onClick={handleStartEditAtribucion}
+                    className="text-xs bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-300 px-2.5 py-1 rounded transition font-semibold cursor-pointer"
+                  >
+                    Editar
+                  </button>
+                )}
+              </div>
+
+              {canEditAtribucion && isEditingAtribucion ? (
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                        Canal de origen
+                      </label>
+                      <select
+                        value={atribucionCanal}
+                        onChange={(e) => {
+                          const nextCanal = e.target.value as CanalMarketing
+                          setAtribucionCanal(nextCanal)
+                          if (nextCanal === 'ctwa') {
+                            setAsociarCampania(true)
+                          }
+                        }}
+                        className="w-full bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-lg px-3 py-2 text-xs text-white focus:outline-none transition"
+                      >
+                        {CANAL_MARKETING_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {(atribucionCanal === 'ctwa' || asociarCampania) && (
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Campaña de Meta (opcional)
+                        </label>
+                        <select
+                          value={atribucionCampaniaId}
+                          onChange={(e) => setAtribucionCampaniaId(e.target.value)}
+                          disabled={loadingCampanias}
+                          className="w-full bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-lg px-3 py-2 text-xs text-white focus:outline-none transition disabled:opacity-50"
+                        >
+                          <option value="">
+                            {loadingCampanias ? 'Cargando campañas...' : 'Sin campaña asociada'}
+                          </option>
+                          {atribucionCampaniaId && !campanias.some((c) => c.id === atribucionCampaniaId) && (
+                            <option value={atribucionCampaniaId}>
+                              {currentPedido.meta_campania?.nombre || `Campaña ${atribucionCampaniaId}`}
+                            </option>
+                          )}
+                          {campanias.map((camp) => (
+                            <option key={camp.id} value={camp.id}>
+                              {camp.nombre}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {atribucionCanal !== 'ctwa' && (
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={asociarCampania}
+                        onChange={(e) => {
+                          setAsociarCampania(e.target.checked)
+                          if (!e.target.checked) setAtribucionCampaniaId('')
+                        }}
+                        className="size-3.5 accent-blue-600"
+                      />
+                      <span>Asociar a una campaña de Meta</span>
+                    </label>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={savingAtribucion}
+                      onClick={handleSaveAtribucion}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition cursor-pointer"
+                    >
+                      {savingAtribucion ? 'Guardando...' : 'Guardar'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingAtribucion}
+                      onClick={() => setIsEditingAtribucion(false)}
+                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-950/40 border border-slate-800 rounded-xl p-3.5 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-slate-400">Canal:</span>
+                      <span className="font-semibold text-white">
+                        {currentPedido.canal_marketing
+                          ? CANAL_MARKETING_LABELS[currentPedido.canal_marketing]
+                          : CANAL_MARKETING_LABELS.sin_dato}
+                      </span>
+                      {currentPedido.origen === 'tiendanube' && (
+                        <PedidoOrigenBadge pedido={{ origen: currentPedido.origen }} />
+                      )}
+                    </div>
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        currentPedido.atribucion_tipo === 'auto'
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          : currentPedido.atribucion_tipo === 'manual'
+                            ? 'border-blue-500/30 bg-blue-500/10 text-blue-300'
+                            : 'border-slate-700 bg-slate-800/70 text-slate-400'
+                      }`}
+                    >
+                      Atribución: {ATRIBUCION_TIPO_LABELS[currentPedido.atribucion_tipo ?? 'sin_dato']}
+                    </span>
+                  </div>
+
+                  {(currentPedido.meta_campania?.nombre ||
+                    currentPedido.meta_campania_id ||
+                    currentPedido.lead_atribucion?.headline ||
+                    currentPedido.lead_atribucion?.recibido_at) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-2 border-t border-slate-800/80">
+                      {(currentPedido.meta_campania?.nombre || currentPedido.meta_campania_id) && (
+                        <div>
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
+                            Campaña
+                          </span>
+                          <span className="text-slate-200 font-medium">
+                            {currentPedido.meta_campania?.nombre || currentPedido.meta_campania_id}
+                          </span>
+                        </div>
+                      )}
+                      {currentPedido.lead_atribucion?.headline && (
+                        <div>
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
+                            Anuncio
+                          </span>
+                          <span className="text-slate-200 font-medium">
+                            {currentPedido.lead_atribucion.headline}
+                          </span>
+                        </div>
+                      )}
+                      {currentPedido.lead_atribucion?.recibido_at && (
+                        <div>
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
+                            Fecha del contacto
+                          </span>
+                          <span className="text-slate-200 font-medium">
+                            {new Date(currentPedido.lead_atribucion.recibido_at).toLocaleString('es-AR', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Sección: Descripción */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">

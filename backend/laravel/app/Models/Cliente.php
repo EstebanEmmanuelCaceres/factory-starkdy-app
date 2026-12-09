@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TelefonoNormalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +20,7 @@ class Cliente extends Model
         'nombre_empresa',
         'email',
         'telefono',
+        'telefono_e164',
         'dni',
         'direccion',
         'provincia',
@@ -29,6 +31,13 @@ class Cliente extends Model
         'saldo',
         'observaciones',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $cliente): void {
+            $cliente->telefono_e164 = TelefonoNormalizer::normalizar($cliente->telefono);
+        });
+    }
 
     protected $casts = [
         'saldo' => 'float',

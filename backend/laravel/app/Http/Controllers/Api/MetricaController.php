@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Pago;
 use App\Models\Pedido;
 use App\Models\User;
+use App\Services\ReporteCampaniasService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -295,6 +296,55 @@ class MetricaController extends Controller
                     'ventas' => array_values(array_map(fn ($v) => round($v, 2), $totalesPorDiaVentas)),
                 ],
             ],
+        ]);
+    }
+
+    /**
+     * Reporte de rendimiento de campañas Meta Ads (solo admin).
+     *
+     * Parámetros:
+     * - desde: YYYY-MM-DD (default: primer día del mes actual hora Argentina)
+     * - hasta: YYYY-MM-DD >= desde (default: hoy hora Argentina)
+     * - agrupar: campania | anuncio | numero | vendedor (default: campania)
+     */
+    public function campanias(Request $request, ReporteCampaniasService $service): JsonResponse
+    {
+        if (!$request->user()?->isAdmin()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'No autorizado para ver métricas de campañas.',
+            ], 403);
+        }
+
+        $hoyAr = Carbon::now('America/Argentina/Buenos_Aires');
+
+        $validated = $request->validate([
+            'desde' => 'nullable|date',
+            'hasta' => 'nullable|date|after_or_equal:desde',
+            'agrupar' => 'nullable|in:campania,anuncio,numero,vendedor',
+        ]);
+
+        $desde = !empty($validated['desde'])
+            ? Carbon::parse($validated['desde'])->toDateString()
+            : $hoyAr->copy()->startOfMonth()->toDateString();
+
+        $hasta = !empty($validated['hasta'])
+            ? Carbon::parse($validated['hasta'])->toDateString()
+            : $hoyAr->toDateString();
+
+        if ($hasta < $desde) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'La fecha hasta debe ser mayor o igual a la fecha desde.',
+                'errors' => ['hasta' => ['La fecha hasta debe ser mayor o igual a la fecha desde.']],
+            ], 422);
+        }
+
+        $agrupar = $validated['agrupar'] ?? 'campania';
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $service->generar($desde, $hasta, $agrupar),
         ]);
     }
 }
