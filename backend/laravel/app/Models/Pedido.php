@@ -7,6 +7,7 @@ use App\Models\LeadAtribucion;
 use App\Models\MetaCampania;
 use App\Models\ResponsableEtapa;
 use App\Observers\PedidoObserver;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
@@ -295,11 +296,11 @@ class Pedido extends Model
     public function getFechaEnvioAttribute(): ?string
     {
         $ultimo = $this->ultimoEstado;
-        if (!$ultimo || !in_array($ultimo->estado, ['enviado', 'enviado_faltante'], true)) {
+        if (!$ultimo || !in_array($ultimo->estado, ['enviado', 'enviado_faltante'], true) || empty($ultimo->created_at)) {
             return null;
         }
 
-        return $ultimo->created_at?->toISOString();
+        return Carbon::parse($ultimo->created_at)->toISOString();
     }
 
     public function setEstadoAttribute(?string $value): void
