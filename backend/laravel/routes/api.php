@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\TiendanubeWebhookController;
 use App\Http\Controllers\Api\WhatsappWebhookController;
 use App\Http\Controllers\Api\WhatsappNumeroController;
 use App\Http\Controllers\Api\MetaCampaniaController;
+use App\Http\Controllers\Api\ProduccionController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -177,6 +178,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('metricas/vendedores-diario', [MetricaController::class, 'vendedoresDiario']);
     Route::get('metricas/unidades-vendidas', [UnidadesVendidasController::class, 'index']);
     Route::get('metricas/campanias', [MetricaController::class, 'campanias'])->middleware('admin');
+
+    // ── Producción: tablero en vivo, tiempos e historial ──────────
+    Route::prefix('produccion')->group(function () {
+        Route::get('tablero', [ProduccionController::class, 'tablero']);
+        Route::get('movimiento', [ProduccionController::class, 'movimiento']);
+        Route::get('actividad', [ProduccionController::class, 'actividad']);
+        Route::get('tiempos', [ProduccionController::class, 'tiempos']);
+        Route::get('historial', [ProduccionController::class, 'historial']);
+    });
+    Route::get('familias-producto', [ProduccionController::class, 'familias']);
 
     // ── Meta Ads (catálogo de campañas para selectores) ───────────
     Route::get('meta/campanias', [MetaCampaniaController::class, 'index']);

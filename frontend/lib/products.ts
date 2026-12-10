@@ -18,6 +18,7 @@ export interface Product {
   id: number
   nombre: string
   sku?: string | null
+  familia_id?: number | null
   tiendanube_product_id?: string | null
   tiendanube_handle?: string | null
   descripcion: string | null
@@ -53,6 +54,8 @@ export interface CreateProductInput {
 export interface UpdateProductInput {
   nombre?: string
   sku?: string | null
+  // Familia para estimar tiempos de producción (ver /dashboard/produccion)
+  familia_id?: number | null
   descripcion?: string | null
   // Lista completa: reemplaza los atributos que tenía el producto
   atributos?: AtributoProducto[]

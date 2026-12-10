@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef } from 'react'
 
 import RoleGuard from '@/components/RoleGuard'
+import { fetchFamiliasProducto, type FamiliaProducto } from '@/lib/produccion'
 import Pagination from '@/components/Pagination'
 import ProductImageGallery from '@/components/ProductImageGallery'
 import Modal from '@/components/Modal'
@@ -104,6 +105,14 @@ export default function ProductosPage() {
     sku: '',
     descripcion: ''
   })
+
+  // Familias de producto (agrupan productos para estimar tiempos de producción)
+  const [familias, setFamilias] = useState<FamiliaProducto[]>([])
+  const [familiaId, setFamiliaId] = useState<string>('')
+
+  useEffect(() => {
+    fetchFamiliasProducto().then(setFamilias).catch(() => setFamilias([]))
+  }, [])
 
   const loadCatalog = async () => {
     try {
@@ -433,6 +442,7 @@ export default function ProductosPage() {
       sku: product.sku || '',
       descripcion: product.descripcion || ''
     })
+    setFamiliaId(product.familia_id ? String(product.familia_id) : '')
     setIsEditModalOpen(true)
   }
 
@@ -458,6 +468,8 @@ export default function ProductosPage() {
     if (formData.nombre !== selectedProduct.nombre) payload.nombre = formData.nombre
     if ((formData.sku || '') !== (selectedProduct.sku || '')) payload.sku = formData.sku ? formData.sku.trim() : null
     if (formData.descripcion !== selectedProduct.descripcion) payload.descripcion = formData.descripcion || null
+    const nuevaFamilia = familiaId ? Number(familiaId) : null
+    if (nuevaFamilia !== (selectedProduct.familia_id ?? null)) payload.familia_id = nuevaFamilia
 
     try {
       await updateProduct(selectedProduct.id, payload)
@@ -816,6 +828,24 @@ export default function ProductosPage() {
                   onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
                 />
+              </div>
+              <div>
+                <label htmlFor="producto-familia" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                  Familia (para estimar tiempos de producción)
+                </label>
+                <select
+                  id="producto-familia"
+                  value={familiaId}
+                  onChange={(e) => setFamiliaId(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
+                >
+                  <option value="">Sin familia</option>
+                  {familias.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.nombre}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
