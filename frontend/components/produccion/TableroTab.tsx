@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import PedidoThumbnail from '@/components/PedidoThumbnail'
 import type { ActividadData, EstadoPlazo, FamiliaProducto, MovimientoData, PedidoActivo, TableroData } from '@/lib/produccion'
 import MovimientoChart, { COLOR_ENVIADOS, COLOR_NUEVOS } from './MovimientoChart'
 import {
@@ -33,6 +34,8 @@ interface Props {
   actividad: ActividadData | null
   cargando: boolean
   onReintentar: () => void
+  onOpenPedido: (pedidoId: number) => void
+  loadingPedidoId: number | null
   familias: FamiliaProducto[]
   diasMovimiento: 7 | 30 | 90
   onDiasMovimiento: (d: 7 | 30 | 90) => void
@@ -43,7 +46,19 @@ function textoProducto(t: { producto: string; cantidad: number | null }) {
   return t.cantidad ? `${t.producto} x${t.cantidad}` : t.producto
 }
 
-export default function TableroTab({ tablero, movimiento, actividad, cargando, onReintentar, familias, diasMovimiento, onDiasMovimiento, ahora }: Props) {
+export default function TableroTab({
+  tablero,
+  movimiento,
+  actividad,
+  cargando,
+  onReintentar,
+  onOpenPedido,
+  loadingPedidoId,
+  familias,
+  diasMovimiento,
+  onDiasMovimiento,
+  ahora,
+}: Props) {
   const [busqueda, setBusqueda] = useState('')
   const [encargado, setEncargado] = useState('')
   const [familia, setFamilia] = useState('')
@@ -342,22 +357,28 @@ export default function TableroTab({ tablero, movimiento, actividad, cargando, o
           hint={`Ordenado por urgencia · mostrando ${Math.min(visibles, filtrados.length)} de ${filtrados.length}`}
         />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] text-sm border-separate border-spacing-0">
+          <table className="w-full min-w-[1000px] text-sm border-separate border-spacing-0">
             <thead>
               <tr>
-                <th scope="col" className={`${th} text-left w-[15%]`}>Cliente</th>
-                <th scope="col" className={`${th} text-left w-[23%]`}>Productos</th>
-                <th scope="col" className={`${th} text-left w-[13%]`}>Encargados</th>
+                <th scope="col" className={`${th} text-left w-[22%]`}>Cliente</th>
+                <th scope="col" className={`${th} text-left w-[20%]`}>Productos</th>
+                <th scope="col" className={`${th} text-left w-[12%]`}>Encargados</th>
                 <th scope="col" className={`${th} text-left w-[11%]`}>Etapas</th>
-                {conSaldos && <th scope="col" className={`${th} text-right w-[9%]`}>Falta pagar</th>}
-                <th scope="col" className={`${th} text-center w-[9%]`}>Estimado</th>
+                {conSaldos && <th scope="col" className={`${th} text-right w-[8%]`}>Falta pagar</th>}
+                <th scope="col" className={`${th} text-center w-[8%]`}>Estimado</th>
                 <th scope="col" className={`${th} text-center w-[8%]`}>Completar</th>
-                <th scope="col" className={`${th} text-left w-[12%]`}>Plazo</th>
+                <th scope="col" className={`${th} text-left w-[11%]`}>Plazo</th>
               </tr>
             </thead>
             <tbody>
               {filtrados.slice(0, visibles).map((p) => (
-                <FilaPedido key={p.id} p={p} conSaldos={conSaldos} />
+                <FilaPedido
+                  key={p.id}
+                  p={p}
+                  conSaldos={conSaldos}
+                  onOpenPedido={onOpenPedido}
+                  isLoading={loadingPedidoId === p.id}
+                />
               ))}
               {filtrados.length === 0 && (
                 <tr>
@@ -383,7 +404,17 @@ export default function TableroTab({ tablero, movimiento, actividad, cargando, o
   )
 }
 
-function FilaPedido({ p, conSaldos }: { p: PedidoActivo; conSaldos: boolean }) {
+function FilaPedido({
+  p,
+  conSaldos,
+  onOpenPedido,
+  isLoading,
+}: {
+  p: PedidoActivo
+  conSaldos: boolean
+  onOpenPedido: (pedidoId: number) => void
+  isLoading: boolean
+}) {
   const primero = p.productos[0]
   const extra = p.productos.length - 1
   const encargados = p.encargados.slice(0, 3).map((e) => e.nombre).join(', ')
@@ -391,11 +422,28 @@ function FilaPedido({ p, conSaldos }: { p: PedidoActivo; conSaldos: boolean }) {
   const pct = p.etapas.total ? (p.etapas.completadas / p.etapas.total) * 100 : 0
 
   return (
-    <tr className="hover:bg-[#111B30]">
+    <tr
+      role="button"
+      tabIndex={0}
+      aria-label={`Ver detalle del pedido de ${p.cliente}`}
+      onClick={() => onOpenPedido(p.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpenPedido(p.id)
+        }
+      }}
+      className={`group cursor-pointer hover:bg-[#111B30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 transition-colors ${
+        isLoading ? 'opacity-60' : ''
+      }`}
+    >
       <td className={td}>
-        <div className="font-semibold text-white">{p.cliente}</div>
-        <div className="text-xs text-slate-400 mt-0.5">
-          {p.codigo ? `${p.codigo} · ` : ''}creado {fmtFecha(p.creado)}
+        <div className="flex items-center gap-3 min-w-0">
+          <PedidoThumbnail url={p.imagen_url} alt={p.cliente} className="w-16 h-11" compact />
+          <div className="min-w-0">
+            <div className="font-semibold text-white truncate">{p.cliente}</div>
+            <div className="text-xs text-slate-400 mt-0.5">creado {fmtFecha(p.creado)}</div>
+          </div>
         </div>
       </td>
       <td className={td}>

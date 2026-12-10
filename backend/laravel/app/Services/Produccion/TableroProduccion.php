@@ -39,6 +39,7 @@ class TableroProduccion
 
         $hoy = $this->dias->hoy();
         $productos = $this->registro->productosDe($ids);
+        $imagenes = $this->imagenesDe($ids, $productos);
         $tareas = $this->tareasDe($ids);
         $encargados = $this->encargadosDe($tareas);
         $pagado = $conSaldos ? $this->pagadoPorPedido($ids) : [];
@@ -65,6 +66,7 @@ class TableroProduccion
             $filas[] = [
                 'id' => $id,
                 'codigo' => $pedido->codigo,
+                'imagen_url' => $imagenes[$id] ?? null,
                 'cliente' => RegistroProduccion::nombreCliente($pedido->nombre_empresa, $pedido->nombre_cliente, $id),
                 'tipo' => $pedido->tipo,
                 'prioridad' => $pedido->prioridad,
@@ -420,6 +422,92 @@ class TableroProduccion
         }
 
         return $pagado;
+    }
+
+    /**
+     * URL de portada/miniatura de cada pedido en bloque (sin N+1):
+     * 1. Imagen principal del pedido (`pedido_imagenes.es_principal = true`), o su primera por `orden`.
+     * 2. Si no tiene, imagen principal del primer producto del pedido que tenga una (`producto_imagenes`),
+     *    o la primera imagen por `orden` del primer producto.
+     *
+     * @param list<int> $pedidoIds
+     * @param array<int, list<array{producto_id:int,nombre:string,familia_id:?int,cantidad:int}>> $productosPorPedido
+     * @return array<int, ?string>
+     */
+    private function imagenesDe(array $pedidoIds, array $productosPorPedido): array
+    {
+        $porPedido = [];
+        foreach (array_chunk($pedidoIds, 900) as $lote) {
+            DB::table('pedido_imagenes')
+                ->whereIn('pedido_id', $lote)
+                ->whereNotNull('url')
+                ->where('url', '!=', '')
+                ->orderByDesc('es_principal')
+                ->orderBy('orden')
+                ->orderBy('id')
+                ->get(['pedido_id', 'url'])
+                ->each(function ($fila) use (&$porPedido) {
+                    $pid = (int) $fila->pedido_id;
+                    if (!isset($porPedido[$pid])) {
+                        $porPedido[$pid] = (string) $fila->url;
+                    }
+                });
+        }
+
+        $productoIds = [];
+        foreach ($pedidoIds as $pedidoId) {
+            if (isset($porPedido[$pedidoId])) {
+                continue;
+            }
+            foreach ($productosPorPedido[$pedidoId] ?? [] as $linea) {
+                $productoIds[$linea['producto_id']] = true;
+            }
+        }
+
+        $principalProducto = [];
+        $primeraProducto = [];
+        foreach (array_chunk(array_keys($productoIds), 900) as $lote) {
+            DB::table('producto_imagenes')
+                ->whereIn('producto_id', $lote)
+                ->whereNotNull('url')
+                ->where('url', '!=', '')
+                ->orderByDesc('es_principal')
+                ->orderBy('orden')
+                ->orderBy('id')
+                ->get(['producto_id', 'url', 'es_principal'])
+                ->each(function ($fila) use (&$principalProducto, &$primeraProducto) {
+                    $prodId = (int) $fila->producto_id;
+                    if (!isset($primeraProducto[$prodId])) {
+                        $primeraProducto[$prodId] = (string) $fila->url;
+                    }
+                    if ($fila->es_principal && !isset($principalProducto[$prodId])) {
+                        $principalProducto[$prodId] = (string) $fila->url;
+                    }
+                });
+        }
+
+        $resultado = [];
+        foreach ($pedidoIds as $pedidoId) {
+            if (isset($porPedido[$pedidoId])) {
+                $resultado[$pedidoId] = $porPedido[$pedidoId];
+                continue;
+            }
+
+            $url = null;
+            $lineas = $productosPorPedido[$pedidoId] ?? [];
+            foreach ($lineas as $linea) {
+                if (isset($principalProducto[$linea['producto_id']])) {
+                    $url = $principalProducto[$linea['producto_id']];
+                    break;
+                }
+            }
+            if ($url === null && !empty($lineas)) {
+                $url = $primeraProducto[$lineas[0]['producto_id']] ?? null;
+            }
+            $resultado[$pedidoId] = $url;
+        }
+
+        return $resultado;
     }
 
     /**

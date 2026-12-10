@@ -122,6 +122,16 @@ const PLAZO = {
 
 export function PlazoChip({ estado, dias }: { estado: EstadoPlazo; dias: number }) {
   const p = PLAZO[estado]
+  if (estado === 'vencido') {
+    return (
+      <span
+        className={`inline-flex flex-col items-center justify-center px-3 py-1 rounded-2xl text-xs font-bold leading-tight text-center whitespace-nowrap ${p.clase}`}
+      >
+        <span>Vencido</span>
+        <span className="text-[11px] font-semibold opacity-90">{Math.abs(dias)} d háb.</span>
+      </span>
+    )
+  }
   return <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap ${p.clase}`}>{p.texto(dias)}</span>
 }
 

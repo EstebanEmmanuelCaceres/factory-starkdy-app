@@ -3,10 +3,12 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import RoleGuard from '@/components/RoleGuard'
+import PedidoDetailModal from '@/components/PedidoDetailModal'
 import TableroTab from '@/components/produccion/TableroTab'
 import TiemposTab from '@/components/produccion/TiemposTab'
 import HistorialTab, { rangoDePeriodo, type PeriodoHistorial } from '@/components/produccion/HistorialTab'
 import { ErrorAviso, haceCuanto } from '@/components/produccion/ui'
+import { getPedido, type Pedido } from '@/lib/pedidos'
 import {
   fetchActividad,
   fetchFamiliasProducto,
@@ -70,6 +72,12 @@ function ProduccionPage() {
   const [historial, setHistorial] = useState<HistorialData | null>(null)
   const [cargandoHistorial, setCargandoHistorial] = useState(false)
   const historialReqRef = useRef(0)
+
+  // Modal de detalle de pedido
+  const [selectedPedido, setSelectedPedido] = useState<Pedido | null>(null)
+  const [loadingPedidoId, setLoadingPedidoId] = useState<number | null>(null)
+  const loadingPedidoRef = useRef(false)
+  const pedidoChangedRef = useRef(false)
 
   const irA = (id: Tab) => {
     setError('')
@@ -195,6 +203,31 @@ function ProduccionPage() {
     else cargarHistorial(rango.desde, rango.hasta)
   }
 
+  const abrirPedido = useCallback(async (pedidoId: number) => {
+    if (loadingPedidoRef.current) return
+    loadingPedidoRef.current = true
+    setLoadingPedidoId(pedidoId)
+    try {
+      const fullPedido = await getPedido(pedidoId)
+      pedidoChangedRef.current = false
+      setSelectedPedido(fullPedido)
+      setError('')
+    } catch (err) {
+      setError(mensajeError(err, 'No se pudo cargar el detalle del pedido'))
+    } finally {
+      loadingPedidoRef.current = false
+      setLoadingPedidoId(null)
+    }
+  }, [])
+
+  const cerrarPedido = useCallback(() => {
+    setSelectedPedido(null)
+    if (pedidoChangedRef.current) {
+      pedidoChangedRef.current = false
+      cargarTablero()
+    }
+  }, [cargarTablero])
+
   const subtitulo = TABS.find((t) => t.id === tab)?.subtitulo ?? ''
 
   return (
@@ -268,6 +301,8 @@ function ProduccionPage() {
           actividad={actividad}
           cargando={actualizando}
           onReintentar={cargarTablero}
+          onOpenPedido={abrirPedido}
+          loadingPedidoId={loadingPedidoId}
           familias={familias}
           diasMovimiento={diasMovimiento}
           onDiasMovimiento={cambiarDiasMovimiento}
@@ -296,6 +331,15 @@ function ProduccionPage() {
           onFechas={(desde, hasta) => setRango({ desde, hasta })}
         />
       )}
+      <PedidoDetailModal
+        pedido={selectedPedido}
+        isOpen={!!selectedPedido}
+        onClose={cerrarPedido}
+        onUpdatePedido={(updated) => {
+          pedidoChangedRef.current = true
+          setSelectedPedido(updated)
+        }}
+      />
     </div>
   )
 }
