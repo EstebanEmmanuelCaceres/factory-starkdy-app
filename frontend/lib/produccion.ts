@@ -28,6 +28,7 @@ export interface Estimacion {
 export interface PedidoActivo {
   id: number
   codigo: string | null
+  imagen_url: string | null
   cliente: string
   tipo: string | null
   prioridad: string | null

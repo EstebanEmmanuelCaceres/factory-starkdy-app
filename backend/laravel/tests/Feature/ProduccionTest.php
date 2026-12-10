@@ -349,4 +349,36 @@ class ProduccionTest extends TestCase
         $this->assertArrayHasKey('id', $datos[0]);
         $this->assertArrayHasKey('nombre', $datos[0]);
     }
+
+    public function test_tablero_incluye_miniatura_con_prioridad_pedido_y_fallback_producto(): void
+    {
+        $prodConImagen = Producto::create(['nombre' => 'Starter Pack', 'precio' => 10]);
+        $prodSinImagen = Producto::create(['nombre' => 'Lapicera', 'precio' => 10]);
+
+        DB::table('producto_imagenes')->insert([
+            ['producto_id' => $prodConImagen->id, 'url' => '/storage/productos/secundaria.jpg', 'orden' => 0, 'es_principal' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['producto_id' => $prodConImagen->id, 'url' => '/storage/productos/principal.jpg', 'orden' => 1, 'es_principal' => true, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        // 1. Pedido con imagen propia (principal gana sobre orden menor)
+        $pedidoPropio = $this->crearPedido([$prodConImagen], '2026-12-01 10:00');
+        DB::table('pedido_imagenes')->insert([
+            ['pedido_id' => $pedidoPropio->id, 'url' => '/storage/pedidos/otra.jpg', 'orden' => 0, 'es_principal' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['pedido_id' => $pedidoPropio->id, 'url' => '/storage/pedidos/portada.jpg', 'orden' => 1, 'es_principal' => true, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        // 2. Pedido sin imagen propia: usa la imagen principal del producto
+        $pedidoFallback = $this->crearPedido([$prodSinImagen, $prodConImagen], '2026-12-02 10:00');
+
+        // 3. Pedido sin imágenes ni en pedido ni en producto: null
+        $pedidoVacio = $this->crearPedido([$prodSinImagen], '2026-12-03 10:00');
+
+        $pedidos = collect(
+            $this->actingAs($this->admin)->getJson('/api/produccion/tablero')->assertOk()->json('data.pedidos')
+        )->keyBy('id');
+
+        $this->assertSame('/storage/pedidos/portada.jpg', $pedidos[$pedidoPropio->id]['imagen_url']);
+        $this->assertSame('/storage/productos/principal.jpg', $pedidos[$pedidoFallback->id]['imagen_url']);
+        $this->assertNull($pedidos[$pedidoVacio->id]['imagen_url']);
+    }
 }
