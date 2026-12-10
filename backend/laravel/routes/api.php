@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\ResponsableEtapaController;
 use App\Http\Controllers\Api\OperarioTaskController;
 use App\Http\Controllers\Api\EtapaDependenciaController;
 use App\Http\Controllers\Api\PagoController;
+use App\Http\Controllers\Api\NotificacionController;
 use App\Http\Controllers\Api\MetricaController;
 use App\Http\Controllers\Api\UnidadesVendidasController;
 use App\Http\Controllers\Api\Admin\CobroController;
@@ -165,6 +166,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('pedidos/{id}/imagenes/{imagenId}/principal', [PedidoImagenController::class, 'setPrincipal']);
     Route::delete('pedidos/{id}/imagenes/{imagenId}', [PedidoImagenController::class, 'destroy']);
     Route::post('pedidos/{id}/imagenes/reordenar', [PedidoImagenController::class, 'reorder']);
+
+    // ── Notificaciones internas ───────────────────────────────────
+    Route::get('notificaciones', [NotificacionController::class, 'index']);
+    Route::get('notificaciones/no-leidas', [NotificacionController::class, 'noLeidas']);
+    Route::patch('notificaciones/leer-todas', [NotificacionController::class, 'marcarTodasLeidas']);
+    Route::patch('notificaciones/{id}/leer', [NotificacionController::class, 'marcarLeida']);
 
     // ── Pagos de Pedidos ───────────────────────────────────────────
     Route::post('pagos/comprobante', [PagoController::class, 'uploadComprobante']);

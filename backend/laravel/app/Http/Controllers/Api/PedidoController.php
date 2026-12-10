@@ -18,6 +18,7 @@ use App\Services\PedidoWorkflowService;
 use App\Services\PedidoLineasService;
 use App\Services\PedidoProgresoService;
 use App\Services\LocalStorageService;
+use App\Services\NotificacionService;
 use App\Services\ReposicionService;
 use App\Services\TelefonoNormalizer;
 use App\Http\Requests\CrearReposicionRequest;
@@ -52,6 +53,7 @@ class PedidoController extends Controller
         private PedidoLineasService $lineasService,
         private LocalStorageService $storageService,
         private ReposicionService $reposicionService,
+        private NotificacionService $notificacionService,
     ) {
         $this->workflowService = $workflowService;
         $this->progresoService = $progresoService;
@@ -433,6 +435,9 @@ class PedidoController extends Controller
         // Cargar relaciones para la respuesta
         $pedido->load(['cliente', 'user', 'productos', 'pago', 'pagos']);
         $this->adjuntarProgreso(collect([$pedido]));
+
+        // Solo dispara notificación de pedido creado (aunque haya incluido pago inicial)
+        $this->notificacionService->notificarPedidoCreado($pedido, Auth::id());
 
         return response()->json([
             'status' => 'success',

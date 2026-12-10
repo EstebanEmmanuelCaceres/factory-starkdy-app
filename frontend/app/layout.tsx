@@ -11,6 +11,10 @@ export const metadata: Metadata = {
   description:
     'Plataforma de gestión industrial para control de operaciones, inventario, producción y personal de fábrica.',
   robots: 'noindex, nofollow',
+  icons: {
+    icon: '/icon.png?v=2',
+    shortcut: '/favicon.ico?v=2',
+  },
 }
 
 export default function RootLayout({

@@ -5,11 +5,16 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Pago;
 use App\Models\Pedido;
+use App\Services\NotificacionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
 class PagoController extends Controller
 {
+    public function __construct(
+        private readonly NotificacionService $notificacionService
+    ) {
+    }
     /**
      * Verificar si el usuario autenticado tiene permisos para gestionar pagos.
      */
@@ -120,6 +125,8 @@ class PagoController extends Controller
             'vendedor_id' => auth()->id(),
             'moneda' => 'ARS',
         ]);
+
+        $this->notificacionService->notificarCobroRegistrado($pago, $pedido, auth()->id());
 
         return response()->json([
             'status' => 'success',
