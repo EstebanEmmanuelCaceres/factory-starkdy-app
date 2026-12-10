@@ -4,8 +4,10 @@ namespace App\Models;
 
 use App\Models\Etapa;
 use App\Models\EtapaProducto;
+use App\Services\Produccion\ClasificadorFamilia;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -29,6 +31,7 @@ class Producto extends Model
     protected $fillable = [
         'nombre',
         'sku',
+        'familia_id',
         'tiendanube_product_id',
         'tiendanube_handle',
         'descripcion',
@@ -46,6 +49,25 @@ class Producto extends Model
             // Array de atributos del configurador; ver App\Rules\AtributosProducto
             'atributos' => 'array',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // Un producto nuevo sin familia se clasifica por su nombre (se puede cambiar a mano después)
+        static::creating(function (Producto $producto) {
+            if (empty($producto->familia_id)) {
+                $producto->familia_id = FamiliaProducto::where('nombre', ClasificadorFamilia::clasificar($producto->nombre))
+                    ->value('id');
+            }
+        });
+    }
+
+    /**
+     * Familia del producto (agrupa productos equivalentes para estimar tiempos de producción).
+     */
+    public function familia(): BelongsTo
+    {
+        return $this->belongsTo(FamiliaProducto::class, 'familia_id');
     }
 
     /**
