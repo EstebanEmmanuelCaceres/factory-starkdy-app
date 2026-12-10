@@ -78,6 +78,34 @@ export const resumenAtributos = (product: Pick<Product, 'atributos'> | null | un
     }))
 }
 
+// Separadores habituales entre el valor concreto y el texto descriptivo/marketing (ej. "Flexible · curvas, termos...")
+const SEPARADOR_DESCRIPCION = /\s*[·•]\s*|\s+[—–|-]\s+/
+const MAX_VALOR_RESUMEN = 28
+
+// Acorta valores largos o con texto descriptivo para el chip resumen, indicando si hay contenido oculto al hacer clic.
+export const acortarValorAtributo = (valor: string): { corto: string; acortado: boolean } => {
+  const limpio = valor.trim()
+  const match = limpio.match(SEPARADOR_DESCRIPCION)
+  let corto = limpio
+  let acortado = false
+
+  if (match && match.index !== undefined && match.index > 0) {
+    const cabeza = limpio.slice(0, match.index).trim()
+    const resto = limpio.slice(match.index + match[0].length).trim()
+    if (cabeza.length > 0 && resto.length > 0) {
+      corto = cabeza
+      acortado = true
+    }
+  }
+
+  if (corto.length > MAX_VALOR_RESUMEN) {
+    corto = corto.slice(0, MAX_VALOR_RESUMEN).trimEnd()
+    acortado = true
+  }
+
+  return { corto, acortado }
+}
+
 // Busca la variante que coincide con los atributos de tipo 'opciones' elegidos.
 export const buscarVariante = (
   product: Pick<Product, 'atributos' | 'variantes'> | null | undefined,

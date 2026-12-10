@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TelefonoNormalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,11 +15,35 @@ class Cliente extends Model
 
     protected $table = 'clientes';
 
+    public const RUBROS = [
+        'Automotor',
+        'Construcción e industria',
+        'Deportes y fitness',
+        'Comercio y retail',
+        'Gastronomía',
+        'Motos',
+        'Tecnología y servicios',
+        'Oficios y servicios técnicos',
+        'Agro',
+        'Salud',
+        'Transporte y logística',
+        'Servicios profesionales',
+        'Eventos y entretenimiento',
+        'Inmobiliarias',
+        'Turismo y hotelería',
+        'Belleza y estética',
+        'Educación',
+        'ONG, política y gobierno',
+        'Otro',
+    ];
+
     protected $fillable = [
         'nombre_cliente',
         'nombre_empresa',
+        'rubro',
         'email',
         'telefono',
+        'telefono_e164',
         'dni',
         'direccion',
         'provincia',
@@ -29,6 +54,13 @@ class Cliente extends Model
         'saldo',
         'observaciones',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $cliente): void {
+            $cliente->telefono_e164 = TelefonoNormalizer::normalizar($cliente->telefono);
+        });
+    }
 
     protected $casts = [
         'saldo' => 'float',

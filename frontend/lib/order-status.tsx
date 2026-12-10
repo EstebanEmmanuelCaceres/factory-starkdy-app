@@ -15,7 +15,7 @@ export const PRIORITY_OPTIONS = toOptions(PRIORITY_LABELS)
 
 type PedidoState = 'todos' | 'pendiente' | 'listo_para_produccion' | 'en_progreso' | 'completado' | 'enviado' | 'enviado_faltante' | 'cancelado'
 
-const PEDIDO_STATE_LABELS: Record<PedidoState, string> = {
+export const PEDIDO_STATE_LABELS: Record<PedidoState, string> = {
     todos: 'Todos los estados',
     pendiente: 'Pendiente',
     listo_para_produccion: 'Listo para Producción',

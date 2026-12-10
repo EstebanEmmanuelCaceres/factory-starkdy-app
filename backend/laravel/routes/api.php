@@ -23,6 +23,10 @@ use App\Http\Controllers\Api\PedidoImagenController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\CategoriaController;
 use App\Http\Controllers\Api\TiendanubeWebhookController;
+use App\Http\Controllers\Api\WhatsappWebhookController;
+use App\Http\Controllers\Api\WhatsappNumeroController;
+use App\Http\Controllers\Api\MetaCampaniaController;
+use App\Http\Controllers\Api\ProduccionController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -39,6 +43,10 @@ Route::prefix('auth')->group(function () {
 
 // ── Webhook de Tiendanube (público: se autentica con la firma HMAC del body) ──
 Route::post('/webhooks/tiendanube', TiendanubeWebhookController::class)->name('api.webhooks.tiendanube');
+
+// ── Webhook de WhatsApp Cloud API (público: verificación por token y firma HMAC) ──
+Route::get('/webhooks/whatsapp', [WhatsappWebhookController::class, 'verify'])->name('api.webhooks.whatsapp.verify');
+Route::post('/webhooks/whatsapp', [WhatsappWebhookController::class, 'handle'])->name('api.webhooks.whatsapp.handle');
 
 // ── Rutas protegidas (requieren token Sanctum) ───────────────────────
 Route::middleware('auth:sanctum')->group(function () {
@@ -135,6 +143,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('pedidos/{id}/progreso', [PedidoController::class, 'progreso']);
     Route::get('pedidos/{id}', [PedidoController::class, 'show']);
     Route::patch('pedidos/{id}', [PedidoController::class, 'update']);
+    Route::patch('pedidos/{id}/atribucion', [PedidoController::class, 'actualizarAtribucion']);
     Route::delete('pedidos/{id}', [PedidoController::class, 'destroy']);
     Route::post('pedidos/{id}/generar-tareas', [PedidoController::class, 'generarTareasManual']);
     Route::post('pedidos/{id}/reposicion', [PedidoController::class, 'crearReposicion']); // admin y encargado/a
@@ -175,6 +184,26 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('metricas/cobros', [MetricaController::class, 'cobros']);
     Route::get('metricas/vendedores-diario', [MetricaController::class, 'vendedoresDiario']);
     Route::get('metricas/unidades-vendidas', [UnidadesVendidasController::class, 'index']);
+    Route::get('metricas/campanias', [MetricaController::class, 'campanias'])->middleware('admin');
+
+    // ── Producción: tablero en vivo, tiempos e historial ──────────
+    Route::prefix('produccion')->group(function () {
+        Route::get('tablero', [ProduccionController::class, 'tablero']);
+        Route::get('movimiento', [ProduccionController::class, 'movimiento']);
+        Route::get('actividad', [ProduccionController::class, 'actividad']);
+        Route::get('tiempos', [ProduccionController::class, 'tiempos']);
+        Route::get('historial', [ProduccionController::class, 'historial']);
+    });
+    Route::get('familias-producto', [ProduccionController::class, 'familias']);
+
+    // ── Meta Ads (catálogo de campañas para selectores) ───────────
+    Route::get('meta/campanias', [MetaCampaniaController::class, 'index']);
+
+    // ── Administración de números WhatsApp (solo admin) ───────────
+    Route::middleware('admin')->group(function () {
+        Route::get('whatsapp-numeros', [WhatsappNumeroController::class, 'index']);
+        Route::patch('whatsapp-numeros/{id}', [WhatsappNumeroController::class, 'update']);
+    });
 
     // ── Responsabilidades ──────────────────────────────────────────
     Route::get('responsabilidades', [ResponsabilidadController::class, 'index']);

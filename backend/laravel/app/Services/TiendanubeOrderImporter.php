@@ -196,6 +196,15 @@ class TiendanubeOrderImporter
             $dniNorm = trim((string) $dni);
             $existente = Cliente::where('dni', $dniNorm)->first();
         }
+        $telefono = $orden['contact_phone'] ?? $cliente['phone'] ?? null;
+        if (!$existente && $telefono && trim((string) $telefono) !== '') {
+            $telefonoE164 = TelefonoNormalizer::normalizar((string) $telefono);
+            if ($telefonoE164 !== null) {
+                $existente = Cliente::where('telefono_e164', $telefonoE164)
+                    ->orderByDesc('id')
+                    ->first();
+            }
+        }
         if ($existente) {
             return $existente;
         }

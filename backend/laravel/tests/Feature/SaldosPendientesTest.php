@@ -154,6 +154,41 @@ class SaldosPendientesTest extends TestCase
             $this->assertSame($clienteSoloB->id, $respGlobal->json('data.1.id'));
             $this->assertEquals(50000.0, $respGlobal->json('data.1.saldo_pendiente'));
         }
+
+        // Admin puede filtrar explícitamente por vendedor B
+        $respFiltroB = $this->actingAs($this->admin)
+            ->getJson('/api/clientes/saldos-pendientes?vendedor_id=' . $this->vendedorB->id)
+            ->assertOk();
+
+        $this->assertCount(2, $respFiltroB->json('data'));
+        $this->assertSame($clienteCompartido->id, $respFiltroB->json('data.0.id'));
+        $this->assertEquals(80000.0, $respFiltroB->json('data.0.saldo_pendiente'));
+        $this->assertSame($clienteSoloB->id, $respFiltroB->json('data.1.id'));
+        $this->assertEquals(50000.0, $respFiltroB->json('data.1.saldo_pendiente'));
+        $respFiltroB->assertJsonPath('meta.resumen.total_saldo_pendiente', 130000);
+
+        // Admin puede filtrar explícitamente por vendedor A (solo ve Cliente Compartido con sus 40000)
+        $respFiltroA = $this->actingAs($this->admin)
+            ->getJson('/api/clientes/saldos-pendientes?vendedor_id=' . $this->vendedorA->id)
+            ->assertOk();
+
+        $this->assertCount(1, $respFiltroA->json('data'));
+        $this->assertSame($clienteCompartido->id, $respFiltroA->json('data.0.id'));
+        $this->assertEquals(40000.0, $respFiltroA->json('data.0.saldo_pendiente'));
+
+        // Vendedor A no puede ver datos de vendedor B aunque pase vendedor_id en query
+        $respIntentoBypass = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?vendedor_id=' . $this->vendedorB->id)
+            ->assertOk();
+
+        $this->assertCount(1, $respIntentoBypass->json('data'));
+        $this->assertSame($clienteCompartido->id, $respIntentoBypass->json('data.0.id'));
+        $this->assertEquals(40000.0, $respIntentoBypass->json('data.0.saldo_pendiente'));
+
+        // vendedor_id inexistente devuelve 422
+        $this->actingAs($this->admin)
+            ->getJson('/api/clientes/saldos-pendientes?vendedor_id=999999')
+            ->assertStatus(422);
     }
 
     public function test_ordenamiento_busqueda_y_validaciones(): void
@@ -208,6 +243,310 @@ class SaldosPendientesTest extends TestCase
         $this->actingAs($this->vendedorA)
             ->getJson('/api/clientes/saldos-pendientes?ordenar_por=campo_invalido')
             ->assertStatus(422);
+    }
+
+    public function test_devuelve_fechas_de_creacion_y_finalizacion_y_ordena_por_ellas(): void
+    {
+        $cEnCurso = Cliente::create(['nombre_cliente' => 'En Curso', 'nombre_empresa' => 'Curso SA', 'telefono' => '1']);
+        $cCompletado = Cliente::create(['nombre_cliente' => 'Completado', 'nombre_empresa' => 'Comp SA', 'telefono' => '2']);
+        $cEnviado = Cliente::create(['nombre_cliente' => 'Enviado', 'nombre_empresa' => 'Env SA', 'telefono' => '3']);
+
+        $pCurso = $this->crearPedido($cEnCurso, $this->vendedorA, 'PD-F1', 100000, 'en_progreso');
+        Pedido::whereKey($pCurso->id)->update(['created_at' => '2026-11-01 10:00:00']);
+
+        $pComp = $this->crearPedido($cCompletado, $this->vendedorA, 'PD-F2', 100000, 'completado');
+        Pedido::whereKey($pComp->id)->update(['created_at' => '2026-11-05 10:00:00']);
+        $pComp->historialEstados()->update(['created_at' => '2026-11-10 15:00:00']);
+
+        $pEnv = $this->crearPedido($cEnviado, $this->vendedorA, 'PD-F3', 100000, 'enviado');
+        Pedido::whereKey($pEnv->id)->update(['created_at' => '2026-11-03 10:00:00']);
+        $pEnv->historialEstados()->update(['created_at' => '2026-11-20 18:00:00']);
+
+        // Ordenar por fecha de creación asc: En Curso (01/11), Enviado (03/11), Completado (05/11)
+        $respCreacion = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?ordenar_por=ultimo_pedido&direccion=asc')
+            ->assertOk()
+            ->assertJsonPath('data.0.nombre_cliente', 'En Curso')
+            ->assertJsonPath('data.1.nombre_cliente', 'Enviado')
+            ->assertJsonPath('data.2.nombre_cliente', 'Completado');
+
+        // En Curso no tiene fecha de finalización; los otros dos sí y traen sus pedidos
+        $this->assertNull($respCreacion->json('data.0.ultima_finalizacion_at'));
+        $this->assertNull($respCreacion->json('data.0.pedidos.0.fecha_finalizacion'));
+        $this->assertNotNull($respCreacion->json('data.1.ultima_finalizacion_at'));
+        $this->assertSame('PD-F3', $respCreacion->json('data.1.pedidos.0.codigo'));
+        $this->assertNotNull($respCreacion->json('data.2.ultima_finalizacion_at'));
+
+        // Ordenar por fecha de finalización desc: Enviado (20/11), Completado (10/11), En Curso (null al final)
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?ordenar_por=ultima_finalizacion&direccion=desc')
+            ->assertOk()
+            ->assertJsonPath('data.0.nombre_cliente', 'Enviado')
+            ->assertJsonPath('data.1.nombre_cliente', 'Completado')
+            ->assertJsonPath('data.2.nombre_cliente', 'En Curso');
+
+        // Ordenar por fecha de finalización asc: Completado (10/11), Enviado (20/11), En Curso (null al final)
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?ordenar_por=ultima_finalizacion&direccion=asc')
+            ->assertOk()
+            ->assertJsonPath('data.0.nombre_cliente', 'Completado')
+            ->assertJsonPath('data.1.nombre_cliente', 'Enviado')
+            ->assertJsonPath('data.2.nombre_cliente', 'En Curso');
+    }
+
+    public function test_filtra_por_rango_de_fecha_de_creacion_y_recalcula_totales_pedidos_pagos_y_resumen(): void
+    {
+        $clienteMulti = Cliente::create([
+            'nombre_cliente' => 'Cliente Multi',
+            'nombre_empresa' => 'Multi SA',
+            'telefono' => '1010',
+        ]);
+        $clienteOctubre = Cliente::create([
+            'nombre_cliente' => 'Cliente Octubre',
+            'nombre_empresa' => 'Octubre SA',
+            'telefono' => '2020',
+        ]);
+        $clienteDiciembre = Cliente::create([
+            'nombre_cliente' => 'Cliente Diciembre',
+            'nombre_empresa' => 'Diciembre SA',
+            'telefono' => '3030',
+        ]);
+
+        // Cliente Multi tiene 2 pedidos: uno en octubre (debe 30k) y uno en noviembre (debe 60k)
+        $pMultiOct = $this->crearPedido($clienteMulti, $this->vendedorA, 'PD-M-OCT', 50000);
+        Pedido::whereKey($pMultiOct->id)->update(['created_at' => '2026-10-15 10:00:00']);
+        $this->crearPago($pMultiOct, 20000, 'pagado', $this->vendedorA);
+
+        $pMultiNov = $this->crearPedido($clienteMulti, $this->vendedorA, 'PD-M-NOV', 100000);
+        Pedido::whereKey($pMultiNov->id)->update(['created_at' => '2026-11-10 23:59:59']);
+        $this->crearPago($pMultiNov, 40000, 'pagado', $this->vendedorA);
+
+        // Cliente Octubre solo tiene pedido en octubre (debe 80k)
+        $pOct = $this->crearPedido($clienteOctubre, $this->vendedorA, 'PD-OCT', 80000);
+        Pedido::whereKey($pOct->id)->update(['created_at' => '2026-10-20 00:00:00']);
+
+        // Cliente Diciembre solo tiene pedido en diciembre (debe 90k)
+        $pDic = $this->crearPedido($clienteDiciembre, $this->vendedorA, 'PD-DIC', 90000);
+        Pedido::whereKey($pDic->id)->update(['created_at' => '2026-12-01 00:00:00']);
+
+        // 1. Rango completo (fecha_desde + fecha_hasta) en noviembre -> solo Cliente Multi con su pedido de noviembre
+        $respAmbos = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?fecha_desde=2026-11-01&fecha_hasta=2026-11-10')
+            ->assertOk();
+
+        $this->assertCount(1, $respAmbos->json('data'));
+        $this->assertSame($clienteMulti->id, $respAmbos->json('data.0.id'));
+        $this->assertEquals(100000.0, $respAmbos->json('data.0.total_pedidos'));
+        $this->assertEquals(40000.0, $respAmbos->json('data.0.total_pagado'));
+        $this->assertEquals(60000.0, $respAmbos->json('data.0.saldo_pendiente'));
+        $this->assertSame(1, $respAmbos->json('data.0.cantidad_pedidos'));
+        $this->assertCount(1, $respAmbos->json('data.0.pedidos'));
+        $this->assertSame('PD-M-NOV', $respAmbos->json('data.0.pedidos.0.codigo'));
+        $this->assertCount(1, $respAmbos->json('data.0.pagos'));
+        $this->assertSame('PD-M-NOV', $respAmbos->json('data.0.pagos.0.pedido_codigo'));
+        $respAmbos->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respAmbos->assertJsonPath('meta.resumen.total_pedidos', 100000);
+        $respAmbos->assertJsonPath('meta.resumen.total_pagado', 40000);
+        $respAmbos->assertJsonPath('meta.resumen.total_saldo_pendiente', 60000);
+
+        // 2. Solo fecha_desde -> incluye noviembre (Cliente Multi: 60k) y diciembre (Cliente Diciembre: 90k)
+        $respDesde = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?fecha_desde=2026-11-01&campo_fecha=creacion')
+            ->assertOk();
+
+        $this->assertCount(2, $respDesde->json('data'));
+        $this->assertSame($clienteDiciembre->id, $respDesde->json('data.0.id'));
+        $this->assertSame($clienteMulti->id, $respDesde->json('data.1.id'));
+        $this->assertEquals(60000.0, $respDesde->json('data.1.saldo_pendiente'));
+        $respDesde->assertJsonPath('meta.resumen.total_clientes', 2);
+        $respDesde->assertJsonPath('meta.resumen.total_saldo_pendiente', 150000);
+
+        // 3. Solo fecha_hasta -> incluye octubre (Cliente Octubre: 80k, Cliente Multi solo PD-M-OCT: 30k)
+        $respHasta = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?fecha_hasta=2026-10-31')
+            ->assertOk();
+
+        $this->assertCount(2, $respHasta->json('data'));
+        $this->assertSame($clienteOctubre->id, $respHasta->json('data.0.id'));
+        $this->assertSame($clienteMulti->id, $respHasta->json('data.1.id'));
+        $this->assertEquals(30000.0, $respHasta->json('data.1.saldo_pendiente'));
+        $this->assertCount(1, $respHasta->json('data.1.pedidos'));
+        $this->assertSame('PD-M-OCT', $respHasta->json('data.1.pedidos.0.codigo'));
+        $this->assertCount(1, $respHasta->json('data.1.pagos'));
+        $this->assertSame('PD-M-OCT', $respHasta->json('data.1.pagos.0.pedido_codigo'));
+        $respHasta->assertJsonPath('meta.resumen.total_clientes', 2);
+        $respHasta->assertJsonPath('meta.resumen.total_saldo_pendiente', 110000);
+    }
+
+    public function test_filtra_por_rango_de_fecha_de_finalizacion_y_excluye_no_finalizados_y_fuera_de_rango(): void
+    {
+        $cEnCurso = Cliente::create(['nombre_cliente' => 'En Curso', 'nombre_empresa' => 'Curso SA', 'telefono' => '1']);
+        $cCompletado = Cliente::create(['nombre_cliente' => 'Completado', 'nombre_empresa' => 'Comp SA', 'telefono' => '2']);
+        $cEnviadoFaltante = Cliente::create(['nombre_cliente' => 'Enviado Faltante', 'nombre_empresa' => 'Falt SA', 'telefono' => '3']);
+        $cEnviadoFuera = Cliente::create(['nombre_cliente' => 'Enviado Fuera', 'nombre_empresa' => 'Fuera SA', 'telefono' => '4']);
+
+        // Pedido en progreso cuyo historial está dentro del rango -> debe excluirse al filtrar por finalización
+        $pCurso = $this->crearPedido($cEnCurso, $this->vendedorA, 'PD-FIN-1', 100000, 'en_progreso');
+        Pedido::whereKey($pCurso->id)->update(['created_at' => '2026-11-01 08:00:00']);
+        $pCurso->historialEstados()->update(['created_at' => '2026-11-12 12:00:00']);
+
+        // Completado dentro del rango (creado en octubre, finalizado en noviembre)
+        $pComp = $this->crearPedido($cCompletado, $this->vendedorA, 'PD-FIN-2', 120000, 'completado');
+        Pedido::whereKey($pComp->id)->update(['created_at' => '2026-10-05 09:00:00']);
+        $pComp->historialEstados()->update(['created_at' => '2026-11-10 00:00:00']);
+        $this->crearPago($pComp, 20000, 'pagado', $this->vendedorA);
+
+        // Enviado faltante dentro del rango
+        $pFalt = $this->crearPedido($cEnviadoFaltante, $this->vendedorA, 'PD-FIN-3', 70000, 'enviado_faltante');
+        Pedido::whereKey($pFalt->id)->update(['created_at' => '2026-10-10 09:00:00']);
+        $pFalt->historialEstados()->update(['created_at' => '2026-11-15 23:59:59']);
+
+        // Enviado fuera de rango (finalizado en diciembre)
+        $pFuera = $this->crearPedido($cEnviadoFuera, $this->vendedorA, 'PD-FIN-4', 90000, 'enviado');
+        Pedido::whereKey($pFuera->id)->update(['created_at' => '2026-11-02 09:00:00']);
+        $pFuera->historialEstados()->update(['created_at' => '2026-12-01 10:00:00']);
+
+        // Rango de finalización 2026-11-10 a 2026-11-15 -> solo Completado (100k) y Enviado Faltante (70k)
+        $respRango = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?campo_fecha=finalizacion&fecha_desde=2026-11-10&fecha_hasta=2026-11-15')
+            ->assertOk();
+
+        $this->assertCount(2, $respRango->json('data'));
+        $this->assertSame($cCompletado->id, $respRango->json('data.0.id'));
+        $this->assertEquals(100000.0, $respRango->json('data.0.saldo_pendiente'));
+        $this->assertSame('PD-FIN-2', $respRango->json('data.0.pedidos.0.codigo'));
+        $this->assertCount(1, $respRango->json('data.0.pagos'));
+        $this->assertSame($cEnviadoFaltante->id, $respRango->json('data.1.id'));
+        $this->assertEquals(70000.0, $respRango->json('data.1.saldo_pendiente'));
+        $respRango->assertJsonPath('meta.resumen.total_clientes', 2);
+        $respRango->assertJsonPath('meta.resumen.total_saldo_pendiente', 170000);
+
+        // Solo fecha_desde en finalizacion -> incluye también Enviado Fuera (diciembre), sigue excluyendo En Curso
+        $respDesde = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?campo_fecha=finalizacion&fecha_desde=2026-11-15')
+            ->assertOk();
+
+        $this->assertCount(2, $respDesde->json('data'));
+        $this->assertSame($cEnviadoFuera->id, $respDesde->json('data.0.id'));
+        $this->assertSame($cEnviadoFaltante->id, $respDesde->json('data.1.id'));
+
+        // Sin fecha_desde ni fecha_hasta, campo_fecha=finalizacion no filtra pedidos en curso
+        $respSinFechas = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?campo_fecha=finalizacion')
+            ->assertOk();
+
+        $this->assertCount(4, $respSinFechas->json('data'));
+    }
+
+    public function test_validacion_422_en_filtros_de_fecha(): void
+    {
+        // fecha_hasta anterior a fecha_desde
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?fecha_desde=2026-11-20&fecha_hasta=2026-11-10')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['fecha_hasta']);
+
+        // campo_fecha inválido
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?campo_fecha=entrega')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['campo_fecha']);
+
+        // fechas con formato inválido
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?fecha_desde=no-es-fecha&fecha_hasta=tampoco')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['fecha_desde', 'fecha_hasta']);
+    }
+
+    public function test_filtra_por_estado_y_recalcula_totales_pedidos_pagos_y_resumen(): void
+    {
+        $clienteMixto = Cliente::create([
+            'nombre_cliente' => 'Cliente Mixto',
+            'nombre_empresa' => 'Mixto SA',
+            'telefono' => '4040',
+        ]);
+        $clienteSoloEnviado = Cliente::create([
+            'nombre_cliente' => 'Cliente Enviado',
+            'nombre_empresa' => 'Enviado SA',
+            'telefono' => '5050',
+        ]);
+
+        // Cliente Mixto: un pedido en_progreso (debe 30k) y otro completado (debe 60k)
+        $pEnProgreso = $this->crearPedido($clienteMixto, $this->vendedorA, 'PD-EST-1', 50000, 'en_progreso');
+        $this->crearPago($pEnProgreso, 20000, 'pagado', $this->vendedorA);
+
+        $pCompletado = $this->crearPedido($clienteMixto, $this->vendedorA, 'PD-EST-2', 100000, 'completado');
+        $this->crearPago($pCompletado, 40000, 'pagado', $this->vendedorA);
+
+        // Cliente Solo Enviado: un pedido enviado (debe 80k)
+        $this->crearPedido($clienteSoloEnviado, $this->vendedorA, 'PD-EST-3', 80000, 'enviado');
+
+        // Filtrar por estado=activos -> excluye completado, finalizado, cancelado, enviado y enviado_faltante
+        // Solo debe incluir Cliente Mixto con su pedido en_progreso (PD-EST-1: 50k - 20k = 30k)
+        $respActivos = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=activos')
+            ->assertOk();
+
+        $this->assertCount(1, $respActivos->json('data'));
+        $this->assertSame($clienteMixto->id, $respActivos->json('data.0.id'));
+        $this->assertEquals(50000.0, $respActivos->json('data.0.total_pedidos'));
+        $this->assertEquals(20000.0, $respActivos->json('data.0.total_pagado'));
+        $this->assertEquals(30000.0, $respActivos->json('data.0.saldo_pendiente'));
+        $this->assertCount(1, $respActivos->json('data.0.pedidos'));
+        $this->assertSame('PD-EST-1', $respActivos->json('data.0.pedidos.0.codigo'));
+        $this->assertCount(1, $respActivos->json('data.0.pagos'));
+        $this->assertSame('PD-EST-1', $respActivos->json('data.0.pagos.0.pedido_codigo'));
+        $respActivos->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respActivos->assertJsonPath('meta.resumen.total_saldo_pendiente', 30000);
+
+        // Filtrar por estado=completado -> solo Cliente Mixto con su pedido completado (60k) y su pago (40k)
+        $respComp = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=completado')
+            ->assertOk();
+
+        $this->assertCount(1, $respComp->json('data'));
+        $this->assertSame($clienteMixto->id, $respComp->json('data.0.id'));
+        $this->assertEquals(100000.0, $respComp->json('data.0.total_pedidos'));
+        $this->assertEquals(40000.0, $respComp->json('data.0.total_pagado'));
+        $this->assertEquals(60000.0, $respComp->json('data.0.saldo_pendiente'));
+        $this->assertCount(1, $respComp->json('data.0.pedidos'));
+        $this->assertSame('PD-EST-2', $respComp->json('data.0.pedidos.0.codigo'));
+        $this->assertCount(1, $respComp->json('data.0.pagos'));
+        $this->assertSame('PD-EST-2', $respComp->json('data.0.pagos.0.pedido_codigo'));
+        $respComp->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respComp->assertJsonPath('meta.resumen.total_saldo_pendiente', 60000);
+
+        // Filtrar por estado=enviado -> solo Cliente Enviado (80k)
+        $respEnv = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=enviado')
+            ->assertOk();
+
+        $this->assertCount(1, $respEnv->json('data'));
+        $this->assertSame($clienteSoloEnviado->id, $respEnv->json('data.0.id'));
+        $this->assertEquals(80000.0, $respEnv->json('data.0.saldo_pendiente'));
+        $respEnv->assertJsonPath('meta.resumen.total_clientes', 1);
+        $respEnv->assertJsonPath('meta.resumen.total_saldo_pendiente', 80000);
+
+        // Estado sin coincidencias devuelve lista vacía y resumen en 0
+        $respPend = $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=pendiente')
+            ->assertOk();
+
+        $this->assertCount(0, $respPend->json('data'));
+        $respPend->assertJsonPath('meta.resumen.total_clientes', 0);
+        $respPend->assertJsonPath('meta.resumen.total_saldo_pendiente', 0);
+
+        // Validación 422 para estados inválidos o cancelado
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=cancelado')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['estado']);
+
+        $this->actingAs($this->vendedorA)
+            ->getJson('/api/clientes/saldos-pendientes?estado=invalido')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['estado']);
     }
 
     public function test_roles_no_autorizados_reciben_403(): void

@@ -7,6 +7,7 @@ import Pagination from '@/components/Pagination'
 import ClientQuickPasteBox from '@/components/ClientQuickPasteBox'
 import { type ParsedClienteData } from '@/lib/parseClienteText'
 import {
+  CLIENTE_RUBROS,
   clientesWithPedidos,
   createCliente,
   updateCliente,
@@ -44,6 +45,7 @@ export default function ClientesPage() {
   const [formData, setFormData] = useState<CreateClienteInput>({
     nombre_cliente: '',
     nombre_empresa: '',
+    rubro: '',
     email: '',
     telefono: '',
     dni: '',
@@ -135,6 +137,7 @@ export default function ClientesPage() {
     setFormData({
       nombre_cliente: '',
       nombre_empresa: '',
+      rubro: '',
       email: '',
       telefono: '',
       dni: '',
@@ -155,6 +158,7 @@ export default function ClientesPage() {
     setFormData({
       nombre_cliente: cliente.nombre_cliente,
       nombre_empresa: cliente.nombre_empresa,
+      rubro: cliente.rubro || '',
       email: cliente.email || '',
       telefono: cliente.telefono || '',
       dni: cliente.dni || '',
@@ -177,10 +181,15 @@ export default function ClientesPage() {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    if (!formData.rubro.trim()) {
+      setError('Debe seleccionar un rubro.')
+      return
+    }
     try {
       const payload = {
         nombre_cliente: formData.nombre_cliente.trim(),
         nombre_empresa: formData.nombre_empresa.trim(),
+        rubro: formData.rubro.trim(),
         email: formData.email?.trim() || null,
         telefono: formData.telefono.trim(),
         dni: formData.dni?.trim() || null,
@@ -196,6 +205,7 @@ export default function ClientesPage() {
       setFormData({
         nombre_cliente: '',
         nombre_empresa: '',
+        rubro: '',
         email: '',
         telefono: '',
         dni: '',
@@ -219,6 +229,7 @@ export default function ClientesPage() {
     setError('')
 
     const payload: UpdateClienteInput = {}
+    const rubroValue = formData.rubro?.trim() || null
     const emailValue = formData.email?.trim() || null
     const telefonoValue = formData.telefono?.trim() || ''
     const dniValue = formData.dni?.trim() || null
@@ -234,6 +245,9 @@ export default function ClientesPage() {
     }
     if (formData.nombre_empresa !== selectedCliente.nombre_empresa) {
       payload.nombre_empresa = formData.nombre_empresa
+    }
+    if (rubroValue !== (selectedCliente.rubro || null)) {
+      payload.rubro = rubroValue
     }
     if (telefonoValue !== selectedCliente.telefono) {
       payload.telefono = telefonoValue
@@ -338,6 +352,7 @@ export default function ClientesPage() {
         return (
           (c.nombre_cliente || '').toLowerCase().includes(q) ||
           (c.nombre_empresa || '').toLowerCase().includes(q) ||
+          (c.rubro || '').toLowerCase().includes(q) ||
           (c.email || '').toLowerCase().includes(q) ||
           (c.telefono || '').toLowerCase().includes(q) ||
           (c.dni || '').toLowerCase().includes(q)
@@ -450,7 +465,14 @@ export default function ClientesPage() {
                         >
                           <td className="px-6 py-4">
                             <div className="font-semibold text-white">{cliente.nombre_cliente}</div>
-                            <div className="text-xs text-slate-500">{cliente.nombre_empresa}</div>
+                            <div className="text-xs text-slate-500">
+                              {cliente.nombre_empresa}
+                              {cliente.rubro && (
+                                <span className="ml-2 inline-block px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-medium">
+                                  {cliente.rubro}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-6 py-4 text-xs text-slate-400">
                             {cliente.email || <span className="text-slate-600 italic">No especificado</span>}
@@ -520,7 +542,11 @@ export default function ClientesPage() {
                     <span className="text-slate-500 block mb-0.5">Teléfono de Contacto</span>
                     <span className="text-slate-200 font-semibold">{selectedCliente.telefono || 'No especificado'}</span>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
+                    <span className="text-slate-500 block mb-0.5">Rubro</span>
+                    <span className="text-slate-200 font-semibold">{selectedCliente.rubro || 'No especificado'}</span>
+                  </div>
+                  <div>
                     <span className="text-slate-500 block mb-0.5">Registrado el</span>
                     <span className="text-slate-300 font-medium">
                       {new Date(selectedCliente.created_at).toLocaleDateString('es-ES', {
@@ -641,6 +667,25 @@ export default function ClientesPage() {
                       </span>
                     )}
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                    Rubro *
+                  </label>
+                  <select
+                    required
+                    value={formData.rubro}
+                    onChange={(e) => setFormData({ ...formData, rubro: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
+                  >
+                    <option value="">Seleccionar...</option>
+                    {CLIENTE_RUBROS.map((rubro) => (
+                      <option key={rubro} value={rubro}>
+                        {rubro}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -831,6 +876,24 @@ export default function ClientesPage() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                    Rubro
+                  </label>
+                  <select
+                    value={formData.rubro || ''}
+                    onChange={(e) => setFormData({ ...formData, rubro: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
+                  >
+                    <option value="">Seleccionar...</option>
+                    {CLIENTE_RUBROS.map((rubro) => (
+                      <option key={rubro} value={rubro}>
+                        {rubro}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
@@ -1007,6 +1070,18 @@ export default function ClientesPage() {
                       className="w-full bg-slate-950/50 border border-slate-850 rounded-lg px-3.5 py-2 text-sm text-slate-300 focus:outline-none cursor-not-allowed opacity-80"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                    Rubro
+                  </label>
+                  <input
+                    type="text"
+                    disabled
+                    value={viewingCliente.rubro || 'No especificado'}
+                    className="w-full bg-slate-950/50 border border-slate-850 rounded-lg px-3.5 py-2 text-sm text-slate-300 focus:outline-none cursor-not-allowed opacity-80"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

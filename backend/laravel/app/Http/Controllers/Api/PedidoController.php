@@ -20,6 +20,7 @@ use App\Services\PedidoProgresoService;
 use App\Services\LocalStorageService;
 use App\Services\NotificacionService;
 use App\Services\ReposicionService;
+use App\Services\TelefonoNormalizer;
 use App\Http\Requests\CrearReposicionRequest;
 use App\Http\Resources\ReposicionResource;
 use App\Http\Resources\PedidoSinDatosResource;
@@ -98,12 +99,14 @@ class PedidoController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'pedido_origen_id', 'motivo_reposicion', 'lead_atribucion_id', 'atribucion_tipo', 'canal_marketing', 'meta_campania_id', 'created_at', 'updated_at')
             ->withExists(['remito', 'guia']) // remito_exists y guia_exists: los botones dicen Generar o Cargar, o Descargar, según esto
             ->with([
                 'pedidoOrigen:id,codigo',
                 'cliente:id,nombre_empresa,nombre_cliente,telefono',
                 'user:id,name',
+                'metaCampania:id,nombre',
+                'leadAtribucion:id,canal,meta_ad_id,headline,recibido_at',
                 'productos',
                 'productos.imagenPrincipal',
                 'imagenPrincipal',
@@ -192,6 +195,17 @@ class PedidoController extends Controller
             $query->where('user_id', $request->input('user_id'));
         }
 
+        // Filtros de atribución de marketing
+        if ($request->filled('canal_marketing')) {
+            $query->where('canal_marketing', $request->input('canal_marketing'));
+        }
+        if ($request->filled('meta_campania_id')) {
+            $query->where('meta_campania_id', $request->input('meta_campania_id'));
+        }
+        if ($request->filled('atribucion_tipo')) {
+            $query->where('atribucion_tipo', $request->input('atribucion_tipo'));
+        }
+
         // Restricción por rol:
         // - Vendedor: solo ve sus pedidos creados.
         // - Diseñador/a: ve todos los pedidos y tiene permisos de edición.
@@ -244,6 +258,8 @@ class PedidoController extends Controller
             'cliente_id.exists' => 'El cliente seleccionado no existe en el sistema.',
             'cliente.nombre_cliente.required_with' => 'Falta el nombre del cliente.',
             'cliente.nombre_empresa.required_with' => 'Falta la empresa del cliente.',
+            'cliente.rubro.required_with' => 'Falta seleccionar el rubro del cliente.',
+            'cliente.rubro.in' => 'El rubro del cliente no es válido.',
             'precio.required' => 'Falta ingresar el precio del pedido.',
             'precio.numeric' => 'El precio del pedido debe ser un número válido.',
             'precio.min' => 'El precio del pedido no puede ser negativo.',
@@ -263,6 +279,7 @@ class PedidoController extends Controller
             'cliente' => 'nullable|array',
             'cliente.nombre_cliente' => 'required_with:cliente|string|max:255',
             'cliente.nombre_empresa' => 'required_with:cliente|string|max:255',
+            'cliente.rubro' => ['required_with:cliente', 'string', 'max:100', Rule::in(Cliente::RUBROS)],
             'cliente.email' => 'nullable|email|max:255',
             'cliente.telefono' => 'required_with:cliente|string|max:255',
             'cliente.dni' => 'nullable|string|max:255',
@@ -333,6 +350,15 @@ class PedidoController extends Controller
                 $existingCliente = Cliente::where('nombre_cliente', $clienteData['nombre_cliente'])
                     ->where('nombre_empresa', $clienteData['nombre_empresa'])
                     ->first();
+            }
+
+            if (!$existingCliente && !empty($clienteData['telefono'])) {
+                $telefonoE164 = TelefonoNormalizer::normalizar($clienteData['telefono']);
+                if ($telefonoE164 !== null) {
+                    $existingCliente = Cliente::where('telefono_e164', $telefonoE164)
+                        ->orderByDesc('id')
+                        ->first();
+                }
             }
 
             if ($existingCliente) {
@@ -430,6 +456,8 @@ class PedidoController extends Controller
         $pedido = Pedido::with([
             'cliente',
             'user',
+            'metaCampania:id,nombre',
+            'leadAtribucion:id,canal,meta_ad_id,headline,recibido_at',
             'productos',
             'productos.imagenPrincipal',
             'productos.imagenes',
@@ -470,6 +498,64 @@ class PedidoController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => $pedido
+        ]);
+    }
+
+    /**
+     * Corrige manualmente la atribución de marketing de un pedido (PATCH /api/pedidos/{id}/atribucion).
+     * Permitido a admin y al vendedor dueño del pedido.
+     */
+    public function actualizarAtribucion(Request $request, $id): JsonResponse
+    {
+        $pedido = Pedido::find($id);
+
+        if (!$pedido) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Pedido no encontrado',
+            ], 404);
+        }
+
+        $currentUser = auth()->user();
+        $userRole = $currentUser?->role?->slug;
+        $esAdmin = $userRole === 'admin';
+        $esVendedorDueno = $userRole === 'vendedor' && (int) $pedido->user_id === (int) $currentUser->id;
+
+        if (!$esAdmin && !$esVendedorDueno) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'No tenés permiso para modificar la atribución de este pedido.',
+            ], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'canal_marketing' => ['required', 'string', Rule::in(Pedido::CANALES_MARKETING)],
+            'meta_campania_id' => ['nullable', 'string'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => implode('. ', $validator->errors()->all()),
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $pedido->forceFill([
+            'canal_marketing' => $request->input('canal_marketing'),
+            'meta_campania_id' => $request->filled('meta_campania_id') ? (string) $request->input('meta_campania_id') : null,
+            'atribucion_tipo' => 'manual',
+            'lead_atribucion_id' => null,
+        ])->save();
+
+        $pedido->load([
+            'metaCampania:id,nombre',
+            'leadAtribucion:id,canal,meta_ad_id,headline,recibido_at',
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $pedido,
         ]);
     }
 

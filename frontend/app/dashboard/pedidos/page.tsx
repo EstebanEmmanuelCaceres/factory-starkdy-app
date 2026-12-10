@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import RoleGuard from '@/components/RoleGuard'
 import OrderImageGallery from '@/components/OrderImageGallery'
 import Modal from '@/components/Modal'
 import PedidoDetailModal from '@/components/PedidoDetailModal'
+import PedidoOrigenBadge from '@/components/PedidoOrigenBadge'
 import PedidosAccionMasiva from '@/components/PedidosAccionMasiva'
 import ProgressBar from '@/components/ProgressBar'
 import EditPedidoModal from '@/components/EditPedidoModal'
@@ -12,6 +14,7 @@ import PaymentModal from '@/components/PaymentModal'
 import { fetchOrderImages } from '@/lib/entities/orderImages'
 import {
   fetchPedidos,
+  fetchCampanias,
   createPedido,
   updatePedido,
   deletePedido,
@@ -21,13 +24,17 @@ import {
   deletePedidoPago,
   createPedidoComentario,
   isPedidoPagoCompletado,
+  CANAL_MARKETING_LABELS,
+  CANAL_MARKETING_OPTIONS,
   type Pedido,
+  type PedidoFilters,
+  type MetaCampaniaResumen,
   type CreatePedidoInput,
   type UpdatePedidoInput,
   type Pago,
   type ComentarioPedido
 } from '@/lib/pedidos'
-import { fetchClientes, createCliente as createNewClient, type Cliente } from '@/lib/clientes'
+import { CLIENTE_RUBROS, fetchClientes, createCliente as createNewClient, type Cliente } from '@/lib/clientes'
 import { fetchProducts, type Product } from '@/lib/products'
 import { getStoredUser, fetchUsers, type User } from '@/lib/auth'
 import { fetchEtapas, topologicalSortEtapas, type Etapa } from '@/lib/entities/etapas'
@@ -77,11 +84,19 @@ const CELL_FIRST = 'pl-4 pr-3 2xl:pl-5 2xl:pr-4 py-3'
 const CELL_MID = 'px-3 2xl:px-4 py-3'
 const CELL_LAST = 'pl-3 pr-4 2xl:pl-4 2xl:pr-5 py-3'
 
-export default function PedidosPage() {
+function PedidosPageContent() {
+  const searchParams = useSearchParams()
+  const initialCampania = searchParams.get('meta_campania_id') || ''
+  const initialCanal =
+    searchParams.get('canal_marketing') ||
+    (searchParams.get('atribucion_tipo') === 'sin_dato' ? 'sin_dato' : '')
+  const hasInitialMarketingFilter = Boolean(initialCampania || initialCanal)
+
   const [pedidos, setPedidos] = useState<Pedido[]>([])
   const [clientes, setClientes] = useState<Cliente[]>([])
   const [productos, setProductos] = useState<Product[]>([])
   const [operarios, setOperarios] = useState<User[]>([])
+  const [campanias, setCampanias] = useState<MetaCampaniaResumen[]>([])
   const [allStages, setAllStages] = useState<Etapa[]>([])
   const [taskAssignments, setTaskAssignments] = useState<ResponsableEtapa[]>([])
 
@@ -93,8 +108,10 @@ export default function PedidosPage() {
   // Filtros
   const [searchQuery, setSearchQuery] = useState('')
   const [filterPrioridad, setFilterPrioridad] = useState('')
-  const [filterEstado, setFilterEstado] = useState('')
+  const [filterEstado, setFilterEstado] = useState(hasInitialMarketingFilter ? 'todos' : '')
   const [filterVendedor, setFilterVendedor] = useState('')
+  const [filterCanal, setFilterCanal] = useState(initialCanal)
+  const [filterCampania, setFilterCampania] = useState(initialCampania)
 
   // Modales
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
@@ -168,7 +185,7 @@ export default function PedidosPage() {
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [searchQuery, filterPrioridad, filterEstado, filterVendedor])
+  }, [searchQuery, filterPrioridad, filterEstado, filterVendedor, filterCanal, filterCampania])
 
   const handleSort = (field: string) => {
     if (sortField === field) {
@@ -192,6 +209,7 @@ export default function PedidosPage() {
   const [clienteFormData, setClienteFormData] = useState({
     nombre_cliente: '',
     nombre_empresa: '',
+    rubro: '',
     email: '',
     telefono: '',
     dni: '',
@@ -235,8 +253,15 @@ export default function PedidosPage() {
   const lastSearchRef = useRef('')
   const requestIdRef = useRef(0)
 
-  const buildPedidoFilters = (search: string, priority: string, status: string, vendedor?: string) => {
-    const filters: { search?: string; prioridad?: string; estado?: string; user_id?: string } = {}
+  const buildPedidoFilters = (
+    search: string,
+    priority: string,
+    status: string,
+    vendedor?: string,
+    canal?: string,
+    campania?: string
+  ): PedidoFilters => {
+    const filters: PedidoFilters = {}
 
     if (search.trim()) {
       filters.search = search.trim()
@@ -255,14 +280,33 @@ export default function PedidosPage() {
     if (priority) filters.prioridad = priority
     if (vendedor) filters.user_id = vendedor
 
+    if (canal === 'sin_dato') {
+      filters.atribucion_tipo = 'sin_dato'
+    } else if (canal) {
+      filters.canal_marketing = canal
+    }
+
+    if (campania) {
+      filters.meta_campania_id = campania
+    }
+
     return filters
   }
 
-  const loadData = async (search?: string, priority?: string, status?: string, vendedor?: string) => {
+  const loadData = async (
+    search?: string,
+    priority?: string,
+    status?: string,
+    vendedor?: string,
+    canal?: string,
+    campania?: string
+  ) => {
     const targetSearch = search !== undefined ? search : searchQuery
     const targetPriority = priority !== undefined ? priority : filterPrioridad
     const targetStatus = status !== undefined ? status : filterEstado
     const targetVendedor = vendedor !== undefined ? vendedor : filterVendedor
+    const targetCanal = canal !== undefined ? canal : filterCanal
+    const targetCampania = campania !== undefined ? campania : filterCampania
 
     lastSearchRef.current = targetSearch.trim()
     const requestId = ++requestIdRef.current
@@ -271,7 +315,7 @@ export default function PedidosPage() {
     setError('')
     try {
       const pedidosData = await fetchPedidos(
-        buildPedidoFilters(targetSearch, targetPriority, targetStatus, targetVendedor)
+        buildPedidoFilters(targetSearch, targetPriority, targetStatus, targetVendedor, targetCanal, targetCampania)
       )
 
       if (requestId === requestIdRef.current) {
@@ -284,12 +328,14 @@ export default function PedidosPage() {
         clientes.length === 0 ? fetchClientes().catch(() => null) : Promise.resolve(null),
         productos.length === 0 ? fetchProducts().catch(() => null) : Promise.resolve(null),
         operarios.length === 0 ? fetchUsers().catch(() => null) : Promise.resolve(null),
-        allStages.length === 0 ? fetchEtapas().catch(() => null) : Promise.resolve(null)
-      ]).then(([clientesData, productosData, usersData, stagesData]) => {
+        allStages.length === 0 ? fetchEtapas().catch(() => null) : Promise.resolve(null),
+        campanias.length === 0 ? fetchCampanias().catch(() => null) : Promise.resolve(null)
+      ]).then(([clientesData, productosData, usersData, stagesData, campaniasData]) => {
         if (clientesData) setClientes(clientesData)
         if (productosData) setProductos(productosData)
         if (usersData) setOperarios(usersData)
         if (stagesData) setAllStages(stagesData)
+        if (campaniasData) setCampanias(campaniasData)
       })
     } catch (err: unknown) {
       if (requestId === requestIdRef.current) {
@@ -301,18 +347,29 @@ export default function PedidosPage() {
   }
 
   // Búsqueda liviana: solo trae pedidos (sin recargar clientes, productos, usuarios ni etapas)
-  const searchPedidos = async (search: string, priority?: string, status?: string, vendedor?: string) => {
+  const searchPedidos = async (
+    search: string,
+    priority?: string,
+    status?: string,
+    vendedor?: string,
+    canal?: string,
+    campania?: string
+  ) => {
     lastSearchRef.current = search.trim()
     const requestId = ++requestIdRef.current
 
     const targetPriority = priority !== undefined ? priority : filterPrioridad
     const targetStatus = status !== undefined ? status : filterEstado
     const targetVendedor = vendedor !== undefined ? vendedor : filterVendedor
+    const targetCanal = canal !== undefined ? canal : filterCanal
+    const targetCampania = campania !== undefined ? campania : filterCampania
 
     setLoading(true)
     setError('')
     try {
-      const pedidosData = await fetchPedidos(buildPedidoFilters(search, targetPriority, targetStatus, targetVendedor))
+      const pedidosData = await fetchPedidos(
+        buildPedidoFilters(search, targetPriority, targetStatus, targetVendedor, targetCanal, targetCampania)
+      )
       if (requestId === requestIdRef.current) setPedidos(pedidosData)
     } catch (err: unknown) {
       if (requestId === requestIdRef.current) {
@@ -330,12 +387,12 @@ export default function PedidosPage() {
     const timer = setTimeout(() => {
       // Si mientras tanto ya se buscó (Enter o botón Buscar), no repetir
       if (searchQuery.trim() === lastSearchRef.current) return
-      searchPedidos(searchQuery, filterPrioridad, filterEstado, filterVendedor)
+      searchPedidos(searchQuery, filterPrioridad, filterEstado, filterVendedor, filterCanal, filterCampania)
     }, 400)
 
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, filterPrioridad, filterEstado, filterVendedor])
+  }, [searchQuery, filterPrioridad, filterEstado, filterVendedor, filterCanal, filterCampania])
 
   const loadTaskAssignments = async (pedidoId: number) => {
     try {
@@ -401,6 +458,7 @@ export default function PedidosPage() {
     setClienteFormData({
       nombre_cliente: '',
       nombre_empresa: '',
+      rubro: '',
       email: '',
       telefono: '',
       dni: '',
@@ -555,6 +613,7 @@ export default function PedidosPage() {
     setClienteFormData({
       nombre_cliente: '',
       nombre_empresa: '',
+      rubro: '',
       email: '',
       telefono: '',
       dni: '',
@@ -571,10 +630,15 @@ export default function PedidosPage() {
   const handleCreateClienteSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    if (!clienteFormData.rubro.trim()) {
+      setError('Debe seleccionar un rubro.')
+      return
+    }
     try {
       const payload = {
         nombre_cliente: clienteFormData.nombre_cliente.trim(),
         nombre_empresa: clienteFormData.nombre_empresa.trim(),
+        rubro: clienteFormData.rubro.trim(),
         email: clienteFormData.email?.trim() || null,
         telefono: clienteFormData.telefono.trim(),
         dni: clienteFormData.dni?.trim() || null,
@@ -593,6 +657,7 @@ export default function PedidosPage() {
       setClienteFormData({
         nombre_cliente: '',
         nombre_empresa: '',
+        rubro: '',
         email: '',
         telefono: '',
         dni: '',
@@ -623,9 +688,14 @@ export default function PedidosPage() {
   const handleWizardCreateClienteSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    if (!clienteFormData.rubro.trim()) {
+      setError('Debe seleccionar un rubro para el cliente.')
+      return
+    }
     const payload = {
       nombre_cliente: clienteFormData.nombre_cliente.trim(),
       nombre_empresa: clienteFormData.nombre_empresa.trim(),
+      rubro: clienteFormData.rubro.trim(),
       email: clienteFormData.email?.trim() || null,
       telefono: clienteFormData.telefono.trim(),
       dni: clienteFormData.dni?.trim() || null,
@@ -643,6 +713,7 @@ export default function PedidosPage() {
       id: 0,
       nombre_cliente: payload.nombre_cliente,
       nombre_empresa: payload.nombre_empresa,
+      rubro: payload.rubro,
       telefono: payload.telefono,
       email: payload.email,
       dni: payload.dni,
@@ -727,6 +798,7 @@ export default function PedidosPage() {
       setClienteFormData({
         nombre_cliente: '',
         nombre_empresa: '',
+        rubro: '',
         email: '',
         telefono: '',
         dni: '',
@@ -908,12 +980,12 @@ export default function PedidosPage() {
 
   const handleClearSearchInput = () => {
     setSearchQuery('')
-    const nextEstado = filterEstado === 'todos' ? '' : filterEstado
-    if (filterEstado === 'todos') {
-      setFilterEstado('')
+    const nextEstado = filterEstado === 'todos' && !filterCanal && !filterCampania ? '' : filterEstado
+    if (nextEstado !== filterEstado) {
+      setFilterEstado(nextEstado)
     }
     setCurrentPage(1)
-    loadData('', filterPrioridad, nextEstado, filterVendedor)
+    loadData('', filterPrioridad, nextEstado, filterVendedor, filterCanal, filterCampania)
   }
 
   const handleClearSearch = () => {
@@ -921,8 +993,10 @@ export default function PedidosPage() {
     setFilterPrioridad('')
     setFilterEstado('')
     setFilterVendedor('')
+    setFilterCanal('')
+    setFilterCampania('')
     setCurrentPage(1)
-    loadData('', '', '', '')
+    loadData('', '', '', '', '', '')
   }
 
   const getPriorityBadgeClass = (priority: string) => {
@@ -979,6 +1053,7 @@ export default function PedidosPage() {
   }
 
   const isEncargada = currentUser?.role === 'encargado' || (currentUser?.role as string) === 'encargada'
+  const isDisenadora = (currentUser?.role as string) === 'disenadora'
 
   // Filtrado y ordenamiento de pedidos
   const filteredAndSortedPedidos = pedidos
@@ -1012,6 +1087,18 @@ export default function PedidosPage() {
       // Filtro por prioridad
       if (filterPrioridad) {
         if (p.prioridad !== filterPrioridad) return false
+      }
+
+      // Filtro por canal de marketing / atribución
+      if (filterCanal === 'sin_dato') {
+        if (p.atribucion_tipo !== 'sin_dato' && (p.atribucion_tipo || p.canal_marketing)) return false
+      } else if (filterCanal) {
+        if (p.canal_marketing !== filterCanal) return false
+      }
+
+      // Filtro por campaña de Meta
+      if (filterCampania) {
+        if (p.meta_campania_id !== filterCampania) return false
       }
 
       // Filtro por estado
@@ -1261,14 +1348,46 @@ export default function PedidosPage() {
                 value={filterEstado}
                 onChange={(value) => {
                   setFilterEstado(value)
-                  loadData(undefined, undefined, value, undefined)
+                  loadData(undefined, undefined, value, undefined, undefined, undefined)
                 }}
                 options={PEDIDO_STATE_OPTIONS}
                 placeholder="📊 Estados Activos"
               />
+
+              {/* Filtro de Canal de Marketing */}
+              <SelectFilter
+                value={filterCanal}
+                onChange={(value) => {
+                  setFilterCanal(value)
+                  loadData(undefined, undefined, undefined, undefined, value, undefined)
+                }}
+                options={[
+                  ...CANAL_MARKETING_OPTIONS,
+                  { value: 'sin_dato', label: CANAL_MARKETING_LABELS.sin_dato }
+                ]}
+                placeholder="📣 Todos los canales"
+              />
+
+              {/* Filtro de Campaña Meta */}
+              <SelectFilter
+                value={filterCampania}
+                onChange={(value) => {
+                  setFilterCampania(value)
+                  loadData(undefined, undefined, undefined, undefined, undefined, value)
+                }}
+                options={
+                  filterCampania && !campanias.some((c) => c.id === filterCampania)
+                    ? [
+                        { label: `Campaña ${filterCampania}`, value: filterCampania },
+                        ...campanias.map((c) => ({ label: c.nombre, value: c.id }))
+                      ]
+                    : campanias.map((c) => ({ label: c.nombre, value: c.id }))
+                }
+                placeholder="📢 Todas las campañas"
+              />
             </div>
 
-            {(searchQuery || filterPrioridad || filterEstado || filterVendedor) && (
+            {(searchQuery || filterPrioridad || filterEstado || filterVendedor || filterCanal || filterCampania) && (
               <button
                 onClick={handleClearSearch}
                 className="text-xs text-rose-400 hover:text-rose-300 font-semibold underline transition self-center lg:self-auto cursor-pointer"
@@ -1380,6 +1499,7 @@ export default function PedidosPage() {
                               ? `${pedido.cliente.nombre_cliente} • #${pedido.id}`
                               : `#${pedido.id}`}
                           </span>
+                          <PedidoOrigenBadge pedido={pedido} className="mt-1.5" />
                         </div>
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
                           {isAlta ? (
@@ -1450,7 +1570,7 @@ export default function PedidosPage() {
                             {pedido.user?.name || 'Desconocido'}
                           </span>
                         </div>
-                        {!isOperario && (
+                        {!isOperario && !isDisenadora && (
                           <div className="col-span-2 pt-1 border-t border-slate-850 flex justify-between items-center">
                             {isEncargada ? (
                               <>
@@ -1559,7 +1679,7 @@ export default function PedidosPage() {
                       <th onClick={() => handleSort('created_at')} className={`${CELL_MID} cursor-pointer hover:text-white transition`}>
                         Fecha{sortArrow('created_at', 'fecha_entrega')}
                       </th>
-                      {!isOperario && (
+                      {!isOperario && !isDisenadora && (
                         isEncargada ? (
                           <th onClick={() => handleSort('precio')} className={`${CELL_MID} text-center cursor-pointer hover:text-white transition`}>
                             Pago{sortArrow('precio')}
@@ -1616,7 +1736,6 @@ export default function PedidosPage() {
                                 title={coverUrl ? undefined : 'Sin imagen - Hacer clic para agregar'}
                               />
                               <div className="min-w-[6.5rem] max-w-[14rem]">
-                                {/* TODO: Destacar en la UI los pedidos con pedido.origen === 'tiendanube' (ej. badge "Tiendanube" / icono de nube o carrito) */}
                                 <span className="block font-bold text-white text-base leading-snug">
                                   {pedido.cliente?.nombre_empresa || pedido.cliente?.nombre_cliente || `Pedido #${pedido.id}`}
                                 </span>
@@ -1627,6 +1746,7 @@ export default function PedidosPage() {
                                 ) : (
                                   <span className="block mt-1 text-xs font-mono text-slate-500">#{pedido.id}</span>
                                 )}
+                                <PedidoOrigenBadge pedido={pedido} className="mt-1.5" />
                               </div>
                             </div>
                           </td>
@@ -1701,7 +1821,7 @@ export default function PedidosPage() {
                           <td className={`${CELL_MID} whitespace-nowrap text-sm text-slate-300`}>
                             {fecha || <span className="text-slate-600 italic">-</span>}
                           </td>
-                          {!isOperario && (
+                          {!isOperario && !isDisenadora && (
                             <td className={`${CELL_MID} whitespace-nowrap text-right text-sm font-semibold tabular-nums text-white`}>
                               {isEncargada ? (
                                 <div className="flex justify-center">
@@ -1853,6 +1973,25 @@ export default function PedidosPage() {
                     </span>
                   )}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                  Rubro *
+                </label>
+                <select
+                  required
+                  value={clienteFormData.rubro}
+                  onChange={(e) => setClienteFormData({ ...clienteFormData, rubro: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition"
+                >
+                  <option value="">Seleccionar...</option>
+                  {CLIENTE_RUBROS.map((rubro) => (
+                    <option key={rubro} value={rubro}>
+                      {rubro}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2065,6 +2204,23 @@ export default function PedidosPage() {
         )}
       </main>
     </RoleGuard>
+  )
+}
+
+export default function PedidosPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="page-content p-6 text-white">
+          <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
+            <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent"></div>
+            <span className="text-sm">Cargando pedidos...</span>
+          </div>
+        </main>
+      }
+    >
+      <PedidosPageContent />
+    </Suspense>
   )
 }
 

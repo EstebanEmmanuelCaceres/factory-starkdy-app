@@ -19,27 +19,42 @@ class ClienteRepository
     // Literal numérico constante (nunca entrada de usuario): evita que PDO enlace floats como string en SQLite.
     private const UMBRAL_SALDO_SQL = '0.009';
 
+    // Estados considerados "finalizados" para calcular la fecha de finalización de un pedido.
+    private const ESTADOS_FINALIZADOS = ['completado', 'enviado', 'enviado_faltante'];
+    private const ESTADOS_FINALIZADOS_SQL = "('completado', 'enviado', 'enviado_faltante')";
+
+    // Estados excluidos cuando se filtra por "activos" (misma definición que PedidoController::index).
+    private const ESTADOS_INACTIVOS = ['completado', 'finalizado', 'cancelado', 'enviado', 'enviado_faltante'];
+
     /**
      * Clientes con saldo pendiente > 0 calculado únicamente desde ventas válidas (no eliminadas,
      * no canceladas, excluyendo reposiciones) y pagos confirmados ('pagado').
      * Ignora el campo legacy `clientes.ingreso` para evitar duplicación de cobros y saldos negativos.
      *
-     * @param array{search: ?string, ordenar_por: string, direccion: 'asc'|'desc'} $filtros
+     * @param array{
+     *     search: ?string,
+     *     ordenar_por: string,
+     *     direccion: 'asc'|'desc',
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     campo_fecha?: 'creacion'|'finalizacion'
+     * } $filtros
      * @return Collection<int, object>
      */
     public function obtenerConSaldosPendientes(array $filtros, ?int $vendedorId = null): Collection
     {
-        $pagosPorPedido = DB::table('pagos')
-            ->selectRaw('pedido_id, COALESCE(SUM(monto), 0) as monto_pagado')
-            ->where('estado', Pago::ESTADO_PAGADO)
-            ->groupBy('pedido_id');
-
         $resumenPorCliente = DB::table('pedidos')
-            ->leftJoinSub($pagosPorPedido, 'pp', 'pp.pedido_id', '=', 'pedidos.id')
+            ->leftJoinSub($this->subqueryPagosPorPedido(), 'pp', 'pp.pedido_id', '=', 'pedidos.id')
+            ->leftJoinSub($this->subqueryUltimoEstado(), 'ue', 'ue.pedido_id', '=', 'pedidos.id')
             ->whereNull('pedidos.deleted_at')
             ->where('pedidos.tipo', Pedido::TIPO_VENTA)
-            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId))
-            ->tap(fn (QueryBuilder $q) => $this->excluirPedidosCancelados($q))
+            ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
+            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId));
+
+        $this->aplicarFiltroEstado($resumenPorCliente, $filtros);
+        $this->aplicarFiltroFechas($resumenPorCliente, $filtros);
+
+        $resumenPorCliente
             ->selectRaw('pedidos.cliente_id')
             ->selectRaw('COALESCE(SUM(pedidos.precio), 0) as total_pedidos')
             ->selectRaw('COALESCE(SUM(COALESCE(pp.monto_pagado, 0)), 0) as total_pagado')
@@ -54,6 +69,10 @@ class ClienteRepository
                 . ' THEN 1 ELSE 0 END) as cantidad_pedidos_pendientes'
             )
             ->selectRaw('MAX(pedidos.created_at) as ultimo_pedido_at')
+            ->selectRaw(
+                'MAX(CASE WHEN ue.estado IN ' . self::ESTADOS_FINALIZADOS_SQL
+                . ' THEN ue.estado_at ELSE NULL END) as ultima_finalizacion_at'
+            )
             ->groupBy('pedidos.cliente_id');
 
         $query = Cliente::query()
@@ -71,6 +90,7 @@ class ClienteRepository
                 'resumen.cantidad_pedidos',
                 'resumen.cantidad_pedidos_pendientes',
                 'resumen.ultimo_pedido_at',
+                'resumen.ultima_finalizacion_at',
             ]);
 
         if (!empty($filtros['search'])) {
@@ -92,6 +112,9 @@ class ClienteRepository
             'nombre_cliente' => $query->orderByRaw("LOWER(clientes.nombre_cliente) {$direccion}"),
             'nombre_empresa' => $query->orderByRaw("LOWER(clientes.nombre_empresa) {$direccion}"),
             'ultimo_pedido' => $query->orderBy('resumen.ultimo_pedido_at', $direccion),
+            'ultima_finalizacion' => $query
+                ->orderByRaw('CASE WHEN resumen.ultima_finalizacion_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('resumen.ultima_finalizacion_at', $direccion),
             default => $query->orderBy('resumen.saldo_pendiente', $direccion),
         };
 
@@ -102,30 +125,79 @@ class ClienteRepository
     }
 
     /**
-     * Pagos confirmados ('pagado') pertenecientes a ventas válidas de los clientes indicados,
-     * en una sola query (sin N+1) y respetando el alcance del vendedor.
+     * Ventas válidas de los clientes indicados con su estado, fecha de creación y fecha de finalización
+     * (si está completado o enviado), en una sola query (sin N+1).
      *
      * @param list<int> $clienteIds
+     * @param array{
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     campo_fecha?: 'creacion'|'finalizacion'
+     * } $filtros
      * @return Collection<int, object>
      */
-    public function obtenerPagosDeSaldosPorClientes(array $clienteIds, ?int $vendedorId = null): Collection
-    {
+    public function obtenerPedidosDeSaldosPorClientes(
+        array $clienteIds,
+        ?int $vendedorId = null,
+        array $filtros = []
+    ): Collection {
         if (empty($clienteIds)) {
             return collect();
         }
 
-        $query = Pago::query()
-            ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
-            ->leftJoin('users as vendedores', 'vendedores.id', '=', 'pagos.vendedor_id')
-            ->where('pagos.estado', Pago::ESTADO_PAGADO)
+        $query = DB::table('pedidos')
+            ->leftJoinSub($this->subqueryPagosPorPedido(), 'pp', 'pp.pedido_id', '=', 'pedidos.id')
+            ->leftJoinSub($this->subqueryUltimoEstado(), 'ue', 'ue.pedido_id', '=', 'pedidos.id')
             ->whereNull('pedidos.deleted_at')
             ->where('pedidos.tipo', Pedido::TIPO_VENTA)
             ->whereIn('pedidos.cliente_id', $clienteIds)
-            ->when($vendedorId !== null, fn ($q) => $q->where('pedidos.user_id', $vendedorId));
+            ->whereRaw("COALESCE(ue.estado, 'pendiente') != 'cancelado'")
+            ->when($vendedorId !== null, fn (QueryBuilder $q) => $q->where('pedidos.user_id', $vendedorId));
 
-        $this->excluirPedidosCancelados($query->getQuery());
+        $this->aplicarFiltroEstado($query, $filtros);
+        $this->aplicarFiltroFechas($query, $filtros);
 
         return $query
+            ->select([
+                'pedidos.id',
+                'pedidos.cliente_id',
+                'pedidos.codigo',
+                'pedidos.precio',
+                'pedidos.created_at',
+            ])
+            ->selectRaw("COALESCE(ue.estado, 'pendiente') as estado")
+            ->selectRaw('COALESCE(pp.monto_pagado, 0) as monto_pagado')
+            ->selectRaw(
+                'CASE WHEN pedidos.precio > COALESCE(pp.monto_pagado, 0) '
+                . 'THEN pedidos.precio - COALESCE(pp.monto_pagado, 0) ELSE 0 END as saldo_pendiente'
+            )
+            ->selectRaw(
+                'CASE WHEN ue.estado IN ' . self::ESTADOS_FINALIZADOS_SQL
+                . ' THEN ue.estado_at ELSE NULL END as fecha_finalizacion'
+            )
+            ->orderByDesc('pedidos.created_at')
+            ->orderByDesc('pedidos.id')
+            ->get();
+    }
+
+    /**
+     * Pagos confirmados ('pagado') pertenecientes a los pedidos válidos ya resueltos,
+     * evitando volver a evaluar el historial de estados.
+     *
+     * @param list<int> $pedidoIds
+     * @return Collection<int, object>
+     */
+    public function obtenerPagosDeSaldosPorPedidos(array $pedidoIds): Collection
+    {
+        if (empty($pedidoIds)) {
+            return collect();
+        }
+
+        return Pago::query()
+            ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
+            ->leftJoin('users as vendedores', 'vendedores.id', '=', 'pagos.vendedor_id')
+            ->where('pagos.estado', Pago::ESTADO_PAGADO)
+            ->whereIn('pagos.pedido_id', $pedidoIds)
             ->select([
                 'pagos.id',
                 'pagos.pedido_id',
@@ -147,20 +219,150 @@ class ClienteRepository
     }
 
     /**
-     * Excluye pedidos cuyo último registro en `pedido_historial_estado` es 'cancelado'.
+     * Líneas de productos (incluyendo archivados) pertenecientes a los pedidos resueltos,
+     * en una sola query (sin N+1).
+     *
+     * @param list<int> $pedidoIds
+     * @return Collection<int, object>
+     */
+    public function obtenerProductosDeSaldosPorPedidos(array $pedidoIds): Collection
+    {
+        if (empty($pedidoIds)) {
+            return collect();
+        }
+
+        return DB::table('pedido_productos')
+            ->join('productos', 'productos.id', '=', 'pedido_productos.producto_id')
+            ->whereIn('pedido_productos.pedido_id', $pedidoIds)
+            ->select([
+                'pedido_productos.pedido_id',
+                'productos.nombre as producto_nombre',
+                'pedido_productos.cantidad',
+                'pedido_productos.atributos',
+            ])
+            ->orderBy('pedido_productos.id', 'asc')
+            ->get();
+    }
+
+    /**
+     * Responsables asignados a etapas de producción de los pedidos resueltos,
+     * en una sola query (sin N+1).
+     *
+     * @param list<int> $pedidoIds
+     * @return Collection<int, object>
+     */
+    public function obtenerResponsablesDeSaldosPorPedidos(array $pedidoIds): Collection
+    {
+        if (empty($pedidoIds)) {
+            return collect();
+        }
+
+        return DB::table('responsables_etapas')
+            ->join('users', 'users.id', '=', 'responsables_etapas.user_id')
+            ->whereIn('responsables_etapas.pedido_id', $pedidoIds)
+            ->select([
+                'responsables_etapas.pedido_id',
+                'users.name as responsable_nombre',
+            ])
+            ->orderBy('responsables_etapas.id', 'asc')
+            ->get();
+    }
+
+    /**
+     * Filtra los pedidos por su último estado (si se indicó uno).
+     *
+     * @param array{
+     *     estado?: ?string
+     * } $filtros
+     */
+    private function aplicarFiltroEstado(QueryBuilder $query, array $filtros): void
+    {
+        $estado = $filtros['estado'] ?? null;
+
+        if ($estado === null || $estado === '') {
+            return;
+        }
+
+        if ($estado === 'activos') {
+            $placeholders = implode(', ', array_fill(0, count(self::ESTADOS_INACTIVOS), '?'));
+            $query->whereRaw("COALESCE(ue.estado, 'pendiente') NOT IN ({$placeholders})", self::ESTADOS_INACTIVOS);
+            return;
+        }
+
+        $query->whereRaw("COALESCE(ue.estado, 'pendiente') = ?", [$estado]);
+    }
+
+    /**
+     * Aplica filtro de rango de fechas por creación del pedido (`pedidos.created_at`)
+     * o por finalización (`ue.estado_at` con estado finalizado).
+     * Compatible con PostgreSQL y SQLite (testing).
+     *
+     * @param array{
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     campo_fecha?: 'creacion'|'finalizacion'
+     * } $filtros
+     */
+    private function aplicarFiltroFechas(QueryBuilder $query, array $filtros): void
+    {
+        $fechaDesde = $filtros['fecha_desde'] ?? null;
+        $fechaHasta = $filtros['fecha_hasta'] ?? null;
+
+        if ($fechaDesde === null && $fechaHasta === null) {
+            return;
+        }
+
+        $desde = $fechaDesde !== null ? $fechaDesde . ' 00:00:00' : null;
+        $hasta = $fechaHasta !== null ? $fechaHasta . ' 23:59:59' : null;
+        $campoFecha = $filtros['campo_fecha'] ?? 'creacion';
+
+        if ($campoFecha === 'finalizacion') {
+            $query->whereIn('ue.estado', self::ESTADOS_FINALIZADOS);
+
+            if ($desde !== null) {
+                $query->where('ue.estado_at', '>=', $desde);
+            }
+            if ($hasta !== null) {
+                $query->where('ue.estado_at', '<=', $hasta);
+            }
+
+            return;
+        }
+
+        if ($desde !== null) {
+            $query->where('pedidos.created_at', '>=', $desde);
+        }
+        if ($hasta !== null) {
+            $query->where('pedidos.created_at', '<=', $hasta);
+        }
+    }
+
+    private function subqueryPagosPorPedido(): QueryBuilder
+    {
+        return DB::table('pagos')
+            ->selectRaw('pedido_id, COALESCE(SUM(monto), 0) as monto_pagado')
+            ->where('estado', Pago::ESTADO_PAGADO)
+            ->groupBy('pedido_id');
+    }
+
+    /**
+     * Último registro de `pedido_historial_estado` por pedido en una sola pasada O(N log N)
+     * usando ROW_NUMBER() en lugar de subconsulta correlacionada O(N²).
      * Compatible con PostgreSQL y SQLite (testing).
      */
-    private function excluirPedidosCancelados(QueryBuilder $query): void
+    private function subqueryUltimoEstado(): QueryBuilder
     {
-        $query->whereNotExists(function (QueryBuilder $sub) {
-            $sub->selectRaw('1')
-                ->from('pedido_historial_estado as phe')
-                ->whereColumn('phe.pedido_id', 'pedidos.id')
-                ->whereRaw(
-                    'phe.id = (SELECT phe2.id FROM pedido_historial_estado phe2 '
-                    . 'WHERE phe2.pedido_id = pedidos.id ORDER BY phe2.created_at DESC, phe2.id DESC LIMIT 1)'
-                )
-                ->where('phe.estado', 'cancelado');
-        });
+        $ranked = DB::table('pedido_historial_estado')
+            ->select([
+                'pedido_id',
+                'estado',
+                'created_at as estado_at',
+                DB::raw('ROW_NUMBER() OVER (PARTITION BY pedido_id ORDER BY created_at DESC, id DESC) as rn'),
+            ]);
+
+        return DB::query()
+            ->fromSub($ranked, 'phe_ranked')
+            ->where('rn', 1)
+            ->select(['pedido_id', 'estado', 'estado_at']);
     }
 }
