@@ -71,6 +71,174 @@ class PedidoController extends Controller
     }
 
     /**
+     * Agrega a cada pedido 'productos_count', 'etapas_activas' (etapas en_progreso o pendiente, sin bloqueadas)
+     * y 'etapa_actual' (la primera activa: prioriza en_progreso sobre pendiente, luego orden ASC).
+     *
+     * Para pedidos con más de 1 producto vistos por un operario con categorías asignadas:
+     * filtra 'etapas_activas' a las etapas de sus categorías (o asignadas a él), con fallback a todas
+     * si ninguna activa coincide con su categoría. Para pedidos de 1 solo producto mantiene el comportamiento estándar.
+     *
+     * Sin N+1: una consulta de tareas + una consulta de categorías de etapas para todo el lote.
+     */
+    private function adjuntarEtapasActivas(Collection $pedidos): void
+    {
+        if ($pedidos->isEmpty()) {
+            return;
+        }
+
+        /** @var User|null $currentUser */
+        $currentUser = auth()->user();
+        $esOperario = $currentUser !== null && $currentUser->isOperator();
+        $esAdminOEncargado = $currentUser !== null && $currentUser->isAdminOrEncargado();
+        $userCategoryIds = ($currentUser && !$esAdminOEncargado)
+            ? $currentUser->categorias()->pluck('categorias.id')->map(fn($id) => (int) $id)->all()
+            : [];
+
+        $tareasActivas = ResponsableEtapa::query()
+            ->join('etapas_productos', 'etapas_productos.id', '=', 'responsables_etapas.etapa_producto_id')
+            ->join('etapas', 'etapas.id', '=', 'etapas_productos.etapa_id')
+            ->join('productos', 'productos.id', '=', 'etapas_productos.producto_id')
+            ->whereIn('responsables_etapas.pedido_id', $pedidos->pluck('id'))
+            ->whereIn('responsables_etapas.estado', ['en_progreso', 'pendiente'])
+            ->orderByRaw("CASE WHEN responsables_etapas.estado = 'en_progreso' THEN 0 ELSE 1 END")
+            ->orderBy('etapas_productos.orden')
+            ->orderBy('responsables_etapas.id')
+            ->get([
+                'responsables_etapas.id',
+                'responsables_etapas.pedido_id',
+                'responsables_etapas.etapa_producto_id',
+                'responsables_etapas.user_id',
+                'responsables_etapas.estado',
+                'etapas_productos.etapa_id',
+                'etapas_productos.orden',
+                'etapas_productos.producto_id',
+                'etapas.nombre as etapa_nombre',
+                'productos.nombre as producto_nombre',
+            ]);
+
+        $etapaIds = $tareasActivas->pluck('etapa_id')->unique()->values()->all();
+        $categoriasPorEtapa = empty($etapaIds)
+            ? collect()
+            : DB::table('categoria_etapa')
+                ->join('categorias', 'categorias.id', '=', 'categoria_etapa.categoria_id')
+                ->whereIn('categoria_etapa.etapa_id', $etapaIds)
+                ->orderBy('categorias.nombre')
+                ->get([
+                    'categoria_etapa.etapa_id',
+                    'categorias.id',
+                    'categorias.nombre',
+                ])
+                ->groupBy('etapa_id');
+
+        $tareasPorPedido = $tareasActivas->groupBy('pedido_id');
+
+        $pedidos->each(function (Pedido $pedido) use ($tareasPorPedido, $categoriasPorEtapa, $currentUser, $esOperario, $esAdminOEncargado, $userCategoryIds) {
+            $productosCount = $pedido->relationLoaded('productos')
+                ? $pedido->productos->unique('id')->count()
+                : $pedido->productos()->distinct('productos.id')->count('productos.id');
+
+            $activas = $tareasPorPedido->get($pedido->id, collect())
+                ->map(function ($t) use ($categoriasPorEtapa, $currentUser, $esOperario, $esAdminOEncargado, $userCategoryIds) {
+                    $cats = $categoriasPorEtapa->get($t->etapa_id, collect());
+                    $catIds = $cats->pluck('id')->map(fn($id) => (int) $id)->all();
+                    $primaryCat = $cats->first();
+
+                    $asignadaAMi = $currentUser !== null && (int) $t->user_id === (int) $currentUser->id;
+                    $coincideCategoria = !empty($userCategoryIds) && !empty(array_intersect($userCategoryIds, $catIds));
+                    $esMiCategoria = $asignadaAMi || $coincideCategoria;
+
+                    if (!$currentUser) {
+                        $puedeOperar = false;
+                    } elseif ($esAdminOEncargado || $asignadaAMi) {
+                        $puedeOperar = true;
+                    } elseif (empty($userCategoryIds)) {
+                        $puedeOperar = $esOperario;
+                    } else {
+                        $puedeOperar = $coincideCategoria;
+                    }
+
+                    return [
+                        'id' => (int) $t->id,
+                        'etapa_producto_id' => (int) $t->etapa_producto_id,
+                        'etapa_id' => (int) $t->etapa_id,
+                        'nombre' => (string) $t->etapa_nombre,
+                        'estado' => (string) $t->estado,
+                        'orden' => (int) $t->orden,
+                        'producto_id' => (int) $t->producto_id,
+                        'producto_nombre' => (string) $t->producto_nombre,
+                        'categoria_id' => $primaryCat ? (int) $primaryCat->id : null,
+                        'categoria_nombre' => $primaryCat ? (string) $primaryCat->nombre : null,
+                        'categorias' => $cats->map(fn($c) => [
+                            'id' => (int) $c->id,
+                            'nombre' => (string) $c->nombre,
+                        ])->values()->all(),
+                        'es_mi_categoria' => $esMiCategoria,
+                        'puede_operar' => $puedeOperar,
+                    ];
+                })
+                ->values();
+
+            // Multi-producto (> 1 producto) para operario con categorías: filtrar a sus etapas (con fallback si ninguna coincide)
+            if ($productosCount > 1 && $esOperario && !empty($userCategoryIds)) {
+                $filtradas = $activas->filter(fn($etapa) => $etapa['es_mi_categoria'])->values();
+                if ($filtradas->isNotEmpty()) {
+                    $activas = $filtradas;
+                }
+            }
+
+            $activasArray = $activas->all();
+
+            $pedido->setAttribute('productos_count', $productosCount);
+            $pedido->setAttribute('etapas_activas', $activasArray);
+            $pedido->setAttribute('etapa_actual', $activasArray[0] ?? null);
+        });
+    }
+
+    /**
+     * Sincroniza origen, canal_marketing y prioridad cuando se envía origen o canal_marketing.
+     * - 'tiendanube' unifica origen = 'tiendanube' y canal_marketing = 'tiendanube'.
+     * - 'mercadolibre' unifica origen = 'mercadolibre', canal_marketing = 'mercadolibre' y fuerza prioridad = 'alta'.
+     * - Si se define canal_marketing explícitamente, marca atribucion_tipo = 'manual' para que el observer no lo pise.
+     */
+    private function aplicarReglasOrigenYCanal(array $data, ?Pedido $existente = null): array
+    {
+        $tieneOrigen = array_key_exists('origen', $data) && $data['origen'] !== null && $data['origen'] !== '';
+        $tieneCanal = array_key_exists('canal_marketing', $data) && $data['canal_marketing'] !== null && $data['canal_marketing'] !== '';
+
+        if (!$tieneOrigen && !$tieneCanal) {
+            return $data;
+        }
+
+        $origen = $tieneOrigen ? (string) $data['origen'] : null;
+        $canal = $tieneCanal ? (string) $data['canal_marketing'] : null;
+
+        if ($canal === Pedido::ORIGEN_TIENDANUBE || $origen === Pedido::ORIGEN_TIENDANUBE) {
+            $data['origen'] = Pedido::ORIGEN_TIENDANUBE;
+            $data['canal_marketing'] = Pedido::ORIGEN_TIENDANUBE;
+            $data['atribucion_tipo'] = 'manual';
+            $data['lead_atribucion_id'] = null;
+        } elseif ($canal === Pedido::ORIGEN_MERCADOLIBRE || $origen === Pedido::ORIGEN_MERCADOLIBRE) {
+            $data['origen'] = Pedido::ORIGEN_MERCADOLIBRE;
+            $data['canal_marketing'] = Pedido::ORIGEN_MERCADOLIBRE;
+            $data['prioridad'] = 'alta';
+            $data['atribucion_tipo'] = 'manual';
+            $data['lead_atribucion_id'] = null;
+        } else {
+            if ($tieneCanal) {
+                $data['atribucion_tipo'] = 'manual';
+                $data['lead_atribucion_id'] = null;
+            }
+            if (!$tieneOrigen && $existente !== null && $existente->tiendanube_order_id === null
+                && in_array($existente->origen, [Pedido::ORIGEN_TIENDANUBE, Pedido::ORIGEN_MERCADOLIBRE], true)
+            ) {
+                $data['origen'] = Pedido::ORIGEN_MANUAL;
+            }
+        }
+
+        return $data;
+    }
+
+    /**
      * Normaliza las líneas del request (producto + cantidad + atributos).
      * Devuelve [líneas o null si no vinieron productos, respuesta 422 si hay errores].
      */
@@ -193,7 +361,10 @@ class PedidoController extends Controller
             $query->where('user_id', $request->input('user_id'));
         }
 
-        // Filtros de atribución de marketing
+        // Filtros de origen y atribución de marketing
+        if ($request->filled('origen')) {
+            $query->where('origen', $request->input('origen'));
+        }
         if ($request->filled('canal_marketing')) {
             $query->where('canal_marketing', $request->input('canal_marketing'));
         }
@@ -223,6 +394,7 @@ class PedidoController extends Controller
 
         $pedidos = $query->latest()->get();
         $this->adjuntarProgreso($pedidos);
+        $this->adjuntarEtapasActivas($pedidos);
 
         $pedidos->makeHidden(['porcentaje_pagado']);
         if ($currentUser && in_array($currentUser->role?->slug, ['operario', 'operator'])) {
@@ -270,6 +442,8 @@ class PedidoController extends Controller
             'productos.*.id.exists' => 'Uno de los productos seleccionados no existe.',
             'productos.*.cantidad.min' => 'La cantidad de cada producto debe ser al menos 1.',
             'comprobante_url_pago_inicial.url' => 'La URL del comprobante del pago inicial no es válida.',
+            'origen.in' => 'El origen seleccionado no es válido.',
+            'canal_marketing.in' => 'El canal de origen seleccionado no es válido.',
         ];
 
         $validator = Validator::make($request->all(), [
@@ -290,12 +464,20 @@ class PedidoController extends Controller
             'cliente.saldo' => 'nullable|numeric',
             'cliente.observaciones' => 'nullable|string',
             'codigo' => 'required|string|max:255|unique:pedidos,codigo',
-            'prioridad' => 'required|string|in:' . implode(',', Pedido::PRIORIDADES),
+            'prioridad' => [
+                Rule::requiredIf(fn() => $request->input('origen') !== Pedido::ORIGEN_MERCADOLIBRE && $request->input('canal_marketing') !== Pedido::ORIGEN_MERCADOLIBRE),
+                'nullable',
+                'string',
+                'in:' . implode(',', Pedido::PRIORIDADES),
+            ],
             'fecha_entrega' => 'required|date',
             'precio' => 'required|numeric|min:0',
             'comentario' => 'nullable|string',
             'descripcion' => 'nullable|string',
             'tipo_pago' => 'nullable|string|in:unico,parcial',
+            'origen' => ['nullable', 'string', Rule::in(Pedido::ORIGENES)],
+            'canal_marketing' => ['nullable', 'string', Rule::in(Pedido::CANALES_MARKETING)],
+            'meta_campania_id' => 'nullable|string',
             'monto_pago_inicial' => 'nullable|numeric|min:0',
             'medio_pago_inicial' => 'nullable|string|max:255',
             'observaciones_pago_inicial' => 'nullable|string|max:1000',
@@ -386,7 +568,8 @@ class PedidoController extends Controller
             }
         }
 
-        $data = $request->only(['codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago']);
+        $data = $request->only(['codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'origen', 'canal_marketing', 'meta_campania_id']);
+        $data = $this->aplicarReglasOrigenYCanal($data);
         // 'descripcion' es un alias de 'comentario'
         if ($request->filled('descripcion') && empty($data['comentario'])) {
             $data['comentario'] = $request->input('descripcion');
@@ -433,6 +616,7 @@ class PedidoController extends Controller
         // Cargar relaciones para la respuesta
         $pedido->load(['cliente', 'user', 'productos', 'pago', 'pagos']);
         $this->adjuntarProgreso(collect([$pedido]));
+        $this->adjuntarEtapasActivas(collect([$pedido]));
 
         return response()->json([
             'status' => 'success',
@@ -489,6 +673,7 @@ class PedidoController extends Controller
         }
 
         $this->adjuntarProgreso(collect([$pedido]));
+        $this->adjuntarEtapasActivas(collect([$pedido]));
 
         return response()->json([
             'status' => 'success',
@@ -536,12 +721,26 @@ class PedidoController extends Controller
             ], 422);
         }
 
-        $pedido->forceFill([
-            'canal_marketing' => $request->input('canal_marketing'),
+        $canal = (string) $request->input('canal_marketing');
+        $fill = [
+            'canal_marketing' => $canal,
             'meta_campania_id' => $request->filled('meta_campania_id') ? (string) $request->input('meta_campania_id') : null,
             'atribucion_tipo' => 'manual',
             'lead_atribucion_id' => null,
-        ])->save();
+        ];
+
+        if ($canal === Pedido::ORIGEN_TIENDANUBE) {
+            $fill['origen'] = Pedido::ORIGEN_TIENDANUBE;
+        } elseif ($canal === Pedido::ORIGEN_MERCADOLIBRE) {
+            $fill['origen'] = Pedido::ORIGEN_MERCADOLIBRE;
+            $fill['prioridad'] = 'alta';
+        } elseif ($pedido->tiendanube_order_id === null
+            && in_array($pedido->origen, [Pedido::ORIGEN_TIENDANUBE, Pedido::ORIGEN_MERCADOLIBRE], true)
+        ) {
+            $fill['origen'] = Pedido::ORIGEN_MANUAL;
+        }
+
+        $pedido->forceFill($fill)->save();
 
         $pedido->load([
             'metaCampania:id,nombre',
@@ -591,6 +790,9 @@ class PedidoController extends Controller
             'comentario' => 'sometimes|nullable|string',
             'descripcion' => 'sometimes|nullable|string',
             'tipo_pago' => 'sometimes|nullable|string|in:unico,parcial',
+            'origen' => ['sometimes', 'nullable', 'string', Rule::in(Pedido::ORIGENES)],
+            'canal_marketing' => ['sometimes', 'nullable', 'string', Rule::in(Pedido::CANALES_MARKETING)],
+            'meta_campania_id' => 'sometimes|nullable|string',
             'productos' => 'sometimes|array',
             'productos.*.id' => [
                 'required',
@@ -633,7 +835,8 @@ class PedidoController extends Controller
         // Una reposición no cambia de precio, cliente ni código (lanza 422)
         $this->reposicionService->validarEdicion($pedido, $request->only(['precio', 'cliente_id', 'codigo']));
 
-        $updateData = $request->only(['cliente_id', 'codigo', 'estado', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'user_id']);
+        $updateData = $request->only(['cliente_id', 'codigo', 'estado', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'user_id', 'origen', 'canal_marketing', 'meta_campania_id']);
+        $updateData = $this->aplicarReglasOrigenYCanal($updateData, $pedido);
         // 'descripcion' es un alias de 'comentario'
         $comentarioEnviado = $request->has('comentario') || $request->has('descripcion');
         if ($request->has('descripcion') && !$request->has('comentario')) {
@@ -663,6 +866,7 @@ class PedidoController extends Controller
         $pedido->refresh();
         $pedido->load(['cliente', 'user', 'productos', 'pago', 'pagos', 'ultimoEstado']);
         $this->adjuntarProgreso(collect([$pedido]));
+        $this->adjuntarEtapasActivas(collect([$pedido]));
 
         return response()->json([
             'status' => 'success',
@@ -1137,7 +1341,7 @@ class PedidoController extends Controller
             ], 403);
         }
 
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'canal_marketing', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
             ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
                 'pedidoOrigen:id,codigo',

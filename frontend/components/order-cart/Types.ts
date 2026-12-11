@@ -1,4 +1,5 @@
 import type { ValoresAtributos } from '@/lib/entities/atributos'
+import type { CanalMarketing } from '@/lib/pedidos'
 
 export type Prioridad = 'normal' | 'alta'
 
@@ -52,6 +53,7 @@ export interface OrderFormValues {
     client: ClienteResumen | null
     deliveryDate: string
     priority: Prioridad
+    canalMarketing: CanalMarketing | ''
     comment: string
     lines: OrderLine[]
     discount: DiscountValue
@@ -65,6 +67,7 @@ export function getDefaultOrderValues(): OrderFormValues {
         client: null,
         deliveryDate: toLocalISODate(addDays(new Date(), 15)),
         priority: 'normal',
+        canalMarketing: '',
         comment: '',
         lines: [],
         discount: { mode: 'monto', value: 0 },

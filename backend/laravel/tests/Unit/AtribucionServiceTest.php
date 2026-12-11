@@ -195,7 +195,7 @@ class AtribucionServiceTest extends TestCase
         $this->assertNull($pedido->lead_atribucion_id);
     }
 
-    public function test_tiendanube_sin_lead_se_atribuye_como_tiendanube_web(): void
+    public function test_tiendanube_sin_lead_se_atribuye_como_tiendanube(): void
     {
         $cliente = Cliente::create([
             'nombre_cliente' => 'Elena',
@@ -207,7 +207,25 @@ class AtribucionServiceTest extends TestCase
         $pedido->refresh();
 
         $this->assertSame('auto', $pedido->atribucion_tipo);
-        $this->assertSame('tiendanube_web', $pedido->canal_marketing);
+        $this->assertSame('tiendanube', $pedido->canal_marketing);
+        $this->assertNull($pedido->lead_atribucion_id);
+        $this->assertNull($pedido->meta_campania_id);
+    }
+
+    public function test_mercadolibre_sin_lead_se_atribuye_como_mercadolibre_y_prioridad_alta(): void
+    {
+        $cliente = Cliente::create([
+            'nombre_cliente' => 'Martina',
+            'nombre_empresa' => 'Martina',
+            'telefono' => '+5491155557777',
+        ]);
+
+        $pedido = $this->crearPedido($cliente, ['origen' => 'mercadolibre', 'prioridad' => 'normal']);
+        $pedido->refresh();
+
+        $this->assertSame('auto', $pedido->atribucion_tipo);
+        $this->assertSame('mercadolibre', $pedido->canal_marketing);
+        $this->assertSame('alta', $pedido->prioridad);
         $this->assertNull($pedido->lead_atribucion_id);
         $this->assertNull($pedido->meta_campania_id);
     }

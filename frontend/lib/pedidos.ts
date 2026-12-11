@@ -60,10 +60,27 @@ export interface ProgresoPedido {
 export type CanalMarketing =
   | 'ctwa'
   | 'organico'
-  | 'tiendanube_web'
+  | 'tiendanube'
+  | 'mercadolibre'
   | 'local'
   | 'recomendacion'
   | 'otro'
+
+export interface EtapaActualPedido {
+  id: number
+  etapa_producto_id: number | null
+  etapa_id: number | null
+  nombre: string
+  estado: string
+  orden: number | null
+  producto_id: number | null
+  producto_nombre: string | null
+  categoria_id?: number | null
+  categoria_nombre?: string | null
+  categorias?: { id: number; nombre: string }[]
+  es_mi_categoria?: boolean
+  puede_operar?: boolean
+}
 
 export type AtribucionTipo = 'auto' | 'manual' | 'sin_dato'
 
@@ -84,7 +101,8 @@ export interface LeadAtribucionResumen {
 export const CANAL_MARKETING_LABELS: Record<CanalMarketing | 'sin_dato', string> = {
   ctwa: 'Meta Ads (WhatsApp)',
   organico: 'WhatsApp orgánico',
-  tiendanube_web: 'Tiendanube Web',
+  tiendanube: 'Tiendanube',
+  mercadolibre: 'MercadoLibre',
   local: 'Local',
   recomendacion: 'Recomendación',
   otro: 'Otro',
@@ -100,7 +118,8 @@ export const ATRIBUCION_TIPO_LABELS: Record<AtribucionTipo, string> = {
 export const CANAL_MARKETING_OPTIONS: { value: CanalMarketing; label: string }[] = [
   { value: 'ctwa', label: CANAL_MARKETING_LABELS.ctwa },
   { value: 'organico', label: CANAL_MARKETING_LABELS.organico },
-  { value: 'tiendanube_web', label: CANAL_MARKETING_LABELS.tiendanube_web },
+  { value: 'tiendanube', label: CANAL_MARKETING_LABELS.tiendanube },
+  { value: 'mercadolibre', label: CANAL_MARKETING_LABELS.mercadolibre },
   { value: 'local', label: CANAL_MARKETING_LABELS.local },
   { value: 'recomendacion', label: CANAL_MARKETING_LABELS.recomendacion },
   { value: 'otro', label: CANAL_MARKETING_LABELS.otro },
@@ -118,7 +137,7 @@ export interface Pedido {
   comentario?: string | null
   descripcion?: string | null
   tipo_pago?: 'unico' | 'parcial'
-  // Origen del pedido: 'manual' o 'tiendanube'
+  // Origen del pedido: 'manual', 'tiendanube' o 'mercadolibre'
   origen?: string
   tiendanube_order_id?: string | null
   // Atribución de marketing (Meta Ads / WhatsApp / manual)
@@ -127,6 +146,10 @@ export interface Pedido {
   atribucion_tipo?: AtribucionTipo | null
   meta_campania?: { id: string; nombre: string } | null
   lead_atribucion?: LeadAtribucionResumen | null
+  // Etapa actual y etapas activas (para listado de pedidos / operarios)
+  productos_count?: number
+  etapa_actual?: EtapaActualPedido | null
+  etapas_activas?: EtapaActualPedido[]
   // 'reposicion' = pedido que se vuelve a hacer porque el original llegó mal (ver lib/entities/reposiciones)
   tipo?: 'venta' | 'reposicion'
   pedido_origen_id?: number | null
@@ -205,6 +228,9 @@ export interface CreatePedidoInput {
   comentario?: string | null
   descripcion?: string | null
   tipo_pago?: 'unico' | 'parcial'
+  origen?: string | null
+  canal_marketing?: CanalMarketing | null
+  meta_campania_id?: string | null
   monto_pago_inicial?: number | null
   medio_pago_inicial?: string | null
   observaciones_pago_inicial?: string | null
@@ -225,6 +251,9 @@ export interface UpdatePedidoInput {
   comentario?: string | null
   descripcion?: string | null
   tipo_pago?: 'unico' | 'parcial'
+  origen?: string | null
+  canal_marketing?: CanalMarketing | null
+  meta_campania_id?: string | null
   productos?: LineaPedidoInput[]
   // Solo los responsables de cada etapa: las etapas se configuran en el producto, no en el pedido
   asignaciones?: { etapa_id?: number; user_id: number | null }[]
@@ -238,6 +267,7 @@ export interface PedidoFilters {
   fecha_desde?: string
   fecha_hasta?: string
   pago_estado?: string
+  origen?: string
   canal_marketing?: string
   meta_campania_id?: string
   atribucion_tipo?: string

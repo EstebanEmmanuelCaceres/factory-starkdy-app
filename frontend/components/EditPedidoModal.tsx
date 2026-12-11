@@ -2,7 +2,14 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react'
 import Modal from '@/components/Modal'
-import { type Pedido, updatePedido, getPedido, type UpdatePedidoInput } from '@/lib/pedidos'
+import {
+  type Pedido,
+  type CanalMarketing,
+  CANAL_MARKETING_OPTIONS,
+  updatePedido,
+  getPedido,
+  type UpdatePedidoInput,
+} from '@/lib/pedidos'
 import { fetchClientes, type Cliente } from '@/lib/clientes'
 import ClienteCreateForm from '@/components/ClienteCreateForm'
 import { fetchProducts, productMatchesQuery, type Product } from '@/lib/products'
@@ -52,6 +59,7 @@ export default function EditPedidoModal({
     cliente_id: '',
     codigo: '',
     prioridad: 'normal' as 'normal' | 'alta',
+    canal_marketing: '' as CanalMarketing | '',
     fecha_entrega: '',
     estado: 'pendiente',
     precio: '',
@@ -142,10 +150,19 @@ export default function EditPedidoModal({
           return d.toISOString().split('T')[0]
         })()
 
+        const resolvedCanal: CanalMarketing | '' =
+          current.canal_marketing ||
+          (current.origen === 'tiendanube'
+            ? 'tiendanube'
+            : current.origen === 'mercadolibre'
+              ? 'mercadolibre'
+              : '')
+
         setFormData({
           cliente_id: current.cliente_id ? current.cliente_id.toString() : '',
           codigo: current.codigo || '',
-          prioridad: current.prioridad || 'normal',
+          prioridad: resolvedCanal === 'mercadolibre' ? 'alta' : current.prioridad || 'normal',
+          canal_marketing: resolvedCanal,
           fecha_entrega: current.fecha_entrega || defaultDeliveryDate,
           estado: current.estado || 'pendiente',
           precio: current.precio !== null && current.precio !== undefined ? current.precio.toString() : '',
@@ -232,11 +249,22 @@ export default function EditPedidoModal({
 
     try {
       setSaving(true)
+      const isMercadoLibre = formData.canal_marketing === 'mercadolibre'
       const payload: UpdatePedidoInput = {
         cliente_id: formData.cliente_id ? parseInt(formData.cliente_id) : undefined,
         codigo: formData.codigo.trim(),
         estado: formData.estado,
-        prioridad: formData.prioridad,
+        prioridad: isMercadoLibre ? 'alta' : formData.prioridad,
+        ...(formData.canal_marketing
+          ? {
+              canal_marketing: formData.canal_marketing,
+              ...(formData.canal_marketing === 'tiendanube'
+                ? { origen: 'tiendanube' }
+                : isMercadoLibre
+                  ? { origen: 'mercadolibre' }
+                  : {}),
+            }
+          : {}),
         fecha_entrega: formData.fecha_entrega,
         precio: precioNum,
         comentario: formData.comentario || null,
@@ -437,6 +465,43 @@ export default function EditPedidoModal({
                 <option value="alta">Alta</option>
               </select>
             </div>
+          </div>
+
+          {/* Canal de origen */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                Origen / Canal
+              </label>
+              {formData.canal_marketing === 'mercadolibre' && (
+                <span className="text-[11px] font-bold text-yellow-300">
+                  MercadoLibre → Prioridad Alta automática
+                </span>
+              )}
+            </div>
+            <select
+              value={formData.canal_marketing}
+              onChange={(e) => {
+                const nextCanal = e.target.value as CanalMarketing | ''
+                setFormData((prev) => ({
+                  ...prev,
+                  canal_marketing: nextCanal,
+                  prioridad: nextCanal === 'mercadolibre' ? 'alta' : prev.prioridad,
+                }))
+              }}
+              className={`w-full rounded-lg px-3.5 py-2 text-sm focus:outline-none transition border ${
+                formData.canal_marketing === 'mercadolibre'
+                  ? 'bg-yellow-950/30 border-yellow-400/60 text-yellow-200 focus:border-yellow-400'
+                  : 'bg-slate-950 border-slate-800 text-white focus:border-blue-500'
+              }`}
+            >
+              <option value="">Sin especificar</option>
+              {CANAL_MARKETING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Precio y Estado */}

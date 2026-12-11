@@ -22,7 +22,8 @@ class ReporteCampaniasService
     private const ETIQUETAS_CANAL = [
         'ctwa' => 'Click-to-WhatsApp (sin campaña)',
         'organico' => 'Orgánico',
-        'tiendanube_web' => 'Tiendanube Web',
+        'tiendanube' => 'Tiendanube',
+        'mercadolibre' => 'MercadoLibre',
         'local' => 'Local',
         'recomendacion' => 'Recomendación',
         'otro' => 'Otro',

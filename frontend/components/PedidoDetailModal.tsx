@@ -1036,6 +1036,11 @@ export default function PedidoDetailModal({
                           </option>
                         ))}
                       </select>
+                      {atribucionCanal === 'mercadolibre' && (
+                        <p className="mt-1 text-[11px] font-semibold text-yellow-300">
+                          MercadoLibre asigna Prioridad Alta automáticamente.
+                        </p>
+                      )}
                     </div>
 
                     {(atribucionCanal === 'ctwa' || asociarCampania) && (
@@ -1111,8 +1116,8 @@ export default function PedidoDetailModal({
                           ? CANAL_MARKETING_LABELS[currentPedido.canal_marketing]
                           : CANAL_MARKETING_LABELS.sin_dato}
                       </span>
-                      {currentPedido.origen === 'tiendanube' && (
-                        <PedidoOrigenBadge pedido={{ origen: currentPedido.origen }} />
+                      {(currentPedido.origen === 'tiendanube' || currentPedido.origen === 'mercadolibre') && (
+                        <PedidoOrigenBadge pedido={{ origen: currentPedido.origen, canal_marketing: currentPedido.canal_marketing }} />
                       )}
                     </div>
                     <span

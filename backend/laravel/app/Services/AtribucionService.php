@@ -81,9 +81,20 @@ class AtribucionService
             return;
         }
 
-        if ($pedido->origen === 'tiendanube') {
+        if ($pedido->origen === Pedido::ORIGEN_TIENDANUBE) {
             $pedido->forceFill([
-                'canal_marketing' => 'tiendanube_web',
+                'canal_marketing' => 'tiendanube',
+                'atribucion_tipo' => 'auto',
+                'lead_atribucion_id' => null,
+                'meta_campania_id' => null,
+            ])->saveQuietly();
+
+            return;
+        }
+
+        if ($pedido->origen === Pedido::ORIGEN_MERCADOLIBRE) {
+            $pedido->forceFill([
+                'canal_marketing' => 'mercadolibre',
                 'atribucion_tipo' => 'auto',
                 'lead_atribucion_id' => null,
                 'meta_campania_id' => null,

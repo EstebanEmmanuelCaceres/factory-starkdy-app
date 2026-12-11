@@ -20,7 +20,10 @@ import { descargarRemitosLote } from '@/lib/entities/remitos'
 
 const DESPACHO_CLIENT_MODAL_ID = 'despacho-cliente-envio'
 
-const isTiendanubePedido = (pedido: Pedido) => pedido.origen === 'tiendanube'
+const isTiendanubePedido = (pedido: Pedido) =>
+  pedido.origen === 'tiendanube' || pedido.canal_marketing === 'tiendanube'
+const isMercadoLibrePedido = (pedido: Pedido) =>
+  pedido.origen === 'mercadolibre' || pedido.canal_marketing === 'mercadolibre'
 
 // Portada del pedido: imagen principal, o la primera del pedido, o la de sus productos
 const getPedidoCoverUrl = (pedido: Pedido) =>
@@ -41,7 +44,7 @@ export default function DespachoPage() {
   // Filtros rápidos (sin paginación: siempre muestra todos los que coincidan)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedVendedor, setSelectedVendedor] = useState('')
-  const [selectedOrigen, setSelectedOrigen] = useState<'' | 'manual' | 'tiendanube'>('')
+  const [selectedOrigen, setSelectedOrigen] = useState<'' | 'manual' | 'tiendanube' | 'mercadolibre'>('')
 
   // Configuración de exportación masiva Andreani
   const [paqueteGuardado, setPaqueteGuardado] = useState('caja 30')
@@ -138,7 +141,10 @@ export default function DespachoPage() {
       if (selectedOrigen === 'tiendanube' && !isTiendanubePedido(p)) {
         return false
       }
-      if (selectedOrigen === 'manual' && isTiendanubePedido(p)) {
+      if (selectedOrigen === 'mercadolibre' && !isMercadoLibrePedido(p)) {
+        return false
+      }
+      if (selectedOrigen === 'manual' && (isTiendanubePedido(p) || isMercadoLibrePedido(p))) {
         return false
       }
       if (selectedVendedor && String(p.user_id) !== selectedVendedor) {
@@ -207,6 +213,11 @@ export default function DespachoPage() {
 
   const cantidadTiendanube = useMemo(
     () => pedidos.filter(isTiendanubePedido).length,
+    [pedidos]
+  )
+
+  const cantidadMercadoLibre = useMemo(
+    () => pedidos.filter(isMercadoLibrePedido).length,
     [pedidos]
   )
 
@@ -479,13 +490,14 @@ export default function DespachoPage() {
             <div className={canManageDespacho ? 'md:col-span-3 lg:col-span-2' : 'md:col-span-4'}>
               <select
                 value={selectedOrigen}
-                onChange={(e) => setSelectedOrigen(e.target.value as '' | 'manual' | 'tiendanube')}
+                onChange={(e) => setSelectedOrigen(e.target.value as '' | 'manual' | 'tiendanube' | 'mercadolibre')}
                 aria-label="Filtrar por origen"
                 className="w-full bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-xl px-3 py-2 text-xs text-white focus:outline-none transition cursor-pointer"
               >
                 <option value="">📦 Todos ({pedidos.length})</option>
-                <option value="manual">🚚 Propios / Andreani ({pedidos.length - cantidadTiendanube})</option>
+                <option value="manual">🚚 Propios / Andreani ({pedidos.length - cantidadTiendanube - cantidadMercadoLibre})</option>
                 <option value="tiendanube">☁️ Tiendanube ({cantidadTiendanube})</option>
+                <option value="mercadolibre">🤝 MercadoLibre ({cantidadMercadoLibre})</option>
               </select>
             </div>
 
