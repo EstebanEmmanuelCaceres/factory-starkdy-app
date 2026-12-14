@@ -1,7 +1,18 @@
 import api from './api'
 import type { ResponsableEtapa } from './responsable_etapas'
 
-export async function fetchOperarioTasks(params?: { user_id?: number }): Promise<ResponsableEtapa[]> {
+export type OperarioTaskSortBy = 'created_at' | 'fecha_entrega'
+export type OperarioTaskSortDir = 'asc' | 'desc'
+
+export interface FetchOperarioTasksParams {
+  user_id?: number
+  sort_by?: OperarioTaskSortBy
+  sort_dir?: OperarioTaskSortDir
+  per_page?: number
+  page?: number
+}
+
+export async function fetchOperarioTasks(params?: FetchOperarioTasksParams): Promise<ResponsableEtapa[]> {
   const { data } = await api.get<{ status: string; data: ResponsableEtapa[] }>('/operario/tasks', { params })
   return data.data
 }

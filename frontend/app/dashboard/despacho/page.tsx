@@ -201,16 +201,6 @@ export default function DespachoPage() {
     [pedidos, seleccionados]
   )
 
-  const exportablesFiltrados = useMemo(
-    () => pedidosFiltrados.filter((p) => !isTiendanubePedido(p)),
-    [pedidosFiltrados]
-  )
-
-  const exportablesSeleccionados = useMemo(
-    () => pedidosSeleccionados.filter((p) => !isTiendanubePedido(p)),
-    [pedidosSeleccionados]
-  )
-
   const cantidadTiendanube = useMemo(
     () => pedidos.filter(isTiendanubePedido).length,
     [pedidos]
@@ -223,26 +213,15 @@ export default function DespachoPage() {
 
   const handleExportCsv = (lista: Pedido[]) => {
     if (!canManageDespacho || lista.length === 0) return
-    const exportables = lista.filter((p) => !isTiendanubePedido(p))
-    const omitidosTn = lista.length - exportables.length
-
-    if (exportables.length === 0) {
-      setError('Los pedidos de Tiendanube ya tienen envío pago y se excluyen del CSV de Andreani.')
-      return
-    }
 
     setError('')
-    downloadDespachoClientesCsv(exportables, {
+    downloadDespachoClientesCsv(lista, {
       paqueteGuardado: paqueteGuardado.trim() || 'caja 30',
       pesoGramos,
       valorDeclarado,
     })
-    const notaOmitidos =
-      omitidosTn > 0
-        ? ` (${omitidosTn} de Tiendanube ${omitidosTn === 1 ? 'excluido' : 'excluidos'})`
-        : ''
     showNotification(
-      `CSV generado correctamente con ${exportables.length} ${exportables.length === 1 ? 'pedido' : 'pedidos'}${notaOmitidos}`
+      `CSV generado correctamente con ${lista.length} ${lista.length === 1 ? 'pedido' : 'pedidos'}`
     )
   }
 
@@ -361,18 +340,16 @@ export default function DespachoPage() {
                 }
                 disabled={
                   loading ||
-                  (pedidosSeleccionados.length > 0
-                    ? exportablesSeleccionados.length === 0
-                    : exportablesFiltrados.length === 0)
+                  (pedidosSeleccionados.length === 0 && pedidosFiltrados.length === 0)
                 }
                 className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-lg shadow-emerald-950/40 transition cursor-pointer disabled:cursor-not-allowed"
-                title="Descargar archivo CSV para Andreani (excluye automáticamente pedidos de Tiendanube)"
+                title="Descargar archivo CSV para Andreani"
               >
                 <span>📥</span>
                 <span>
                   {pedidosSeleccionados.length > 0
-                    ? `Descargar CSV (${exportablesSeleccionados.length} para Andreani)`
-                    : `Descargar CSV (Andreani: ${exportablesFiltrados.length})`}
+                    ? `Descargar CSV (${pedidosSeleccionados.length} seleccionados)`
+                    : `Descargar CSV (${pedidosFiltrados.length})`}
                 </span>
               </button>
             )}
@@ -568,16 +545,12 @@ export default function DespachoPage() {
               <button
                 type="button"
                 onClick={() => handleExportCsv(pedidosSeleccionados)}
-                disabled={exportablesSeleccionados.length === 0}
+                disabled={pedidosSeleccionados.length === 0}
                 className="h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 px-4 text-xs font-bold text-white shadow transition flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-                title={
-                  exportablesSeleccionados.length === 0
-                    ? 'Los pedidos de Tiendanube ya tienen envío pago y se excluyen del CSV de Andreani'
-                    : 'Generar CSV para Andreani (excluye automáticamente pedidos de Tiendanube)'
-                }
+                title="Generar CSV para Andreani"
               >
                 <span>📥</span>
-                <span>Generar CSV ({exportablesSeleccionados.length})</span>
+                <span>Generar CSV ({pedidosSeleccionados.length})</span>
               </button>
 
               <button
@@ -704,7 +677,7 @@ export default function DespachoPage() {
                                 {isTiendanubePedido(pedido) && (
                                   <span
                                     className="inline-flex items-center gap-1 bg-sky-500/15 border border-sky-500/40 text-sky-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full"
-                                    title="Pedido de Tiendanube (envío pago en Tiendanube; excluido del CSV de Andreani)"
+                                    title="Pedido de Tiendanube"
                                   >
                                     <span>☁️</span>
                                     <span>Tiendanube</span>
