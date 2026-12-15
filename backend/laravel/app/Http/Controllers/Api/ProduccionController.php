@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\FamiliaProducto;
+use App\Services\Produccion\ConfiguracionProduccion;
 use App\Services\Produccion\DiasHabiles;
 use App\Services\Produccion\HistorialProduccion;
 use App\Services\Produccion\TableroProduccion;
@@ -24,19 +25,73 @@ class ProduccionController extends Controller
     /** Roles sin acceso a información financiera (no ven saldos) */
     private const ROLES_SIN_SALDOS = ['operario', 'operator'];
 
-    public function tablero(TableroProduccion $tablero): JsonResponse
+    /** Roles autorizados a modificar la configuración de Producción */
+    private const ROLES_CON_EDICION_CONFIG = ['admin', 'supervisor', 'encargado'];
+
+    public function tablero(TableroProduccion $tablero, ConfiguracionProduccion $configuracion): JsonResponse
     {
         if ($error = $this->sinAcceso()) {
             return $error;
         }
         $conSaldos = !in_array($this->rol(), self::ROLES_SIN_SALDOS, true);
+        $diasVencimiento = $configuracion->diasVencimiento();
 
         return response()->json([
             'status' => 'success',
             'data' => [
-                'pedidos' => $tablero->pedidosActivos($conSaldos),
+                'pedidos' => $tablero->pedidosActivos($conSaldos, $diasVencimiento),
                 'con_saldos' => $conSaldos,
+                'dias_vencimiento' => $diasVencimiento,
+                'puede_editar_configuracion' => $this->puedeEditarConfiguracion(),
                 'generado_at' => now()->toIso8601String(),
+            ],
+        ]);
+    }
+
+    public function configuracion(ConfiguracionProduccion $configuracion): JsonResponse
+    {
+        if ($error = $this->sinAcceso()) {
+            return $error;
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'dias_vencimiento' => $configuracion->diasVencimiento(),
+                'puede_editar' => $this->puedeEditarConfiguracion(),
+            ],
+        ]);
+    }
+
+    public function actualizarConfiguracion(Request $request, ConfiguracionProduccion $configuracion): JsonResponse
+    {
+        if ($error = $this->sinAcceso()) {
+            return $error;
+        }
+
+        if (!$this->puedeEditarConfiguracion()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'No autorizado para modificar la configuración de producción.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'dias_vencimiento' => [
+                'required',
+                'integer',
+                'min:' . ConfiguracionProduccion::MIN_DIAS_VENCIMIENTO,
+                'max:' . ConfiguracionProduccion::MAX_DIAS_VENCIMIENTO,
+            ],
+        ]);
+
+        $dias = $configuracion->actualizarDiasVencimiento((int) $validated['dias_vencimiento']);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'dias_vencimiento' => $dias,
+                'puede_editar' => true,
             ],
         ]);
     }
@@ -54,15 +109,18 @@ class ProduccionController extends Controller
         ]);
     }
 
-    public function actividad(TableroProduccion $tablero): JsonResponse
+    public function actividad(Request $request, TableroProduccion $tablero): JsonResponse
     {
         if ($error = $this->sinAcceso()) {
             return $error;
         }
+        $validated = $request->validate([
+            'limite' => 'nullable|integer|min:1|max:100',
+        ]);
 
         return response()->json([
             'status' => 'success',
-            'data' => $tablero->actividad(),
+            'data' => $tablero->actividad((int) ($validated['limite'] ?? 20)),
         ]);
     }
 
@@ -134,6 +192,11 @@ class ProduccionController extends Controller
     private function rol(): ?string
     {
         return auth()->user()?->role?->slug;
+    }
+
+    private function puedeEditarConfiguracion(): bool
+    {
+        return in_array($this->rol(), self::ROLES_CON_EDICION_CONFIG, true);
     }
 
     private function sinAcceso(): ?JsonResponse

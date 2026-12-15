@@ -381,4 +381,221 @@ class ProduccionTest extends TestCase
         $this->assertSame('/storage/productos/principal.jpg', $pedidos[$pedidoFallback->id]['imagen_url']);
         $this->assertNull($pedidos[$pedidoVacio->id]['imagen_url']);
     }
+
+    public function test_tablero_toma_como_vencido_solo_con_mas_de_13_dias_habiles_y_permite_configurar_umbral(): void
+    {
+        $producto = Producto::create(['nombre' => 'Starter Pack', 'precio' => 10]);
+
+        // Con hoy = jue 10/12/2026 (feriados: lun 23/11 y mar 08/12):
+        // - mié 18/11 -> 14 días hábiles (> 13) => vencido (-1)
+        // - jue 19/11 -> 13 días hábiles (= 13) => vence_hoy (0), NO vencido
+        // - mar 24/11 -> 11 días hábiles (faltan 2) => proximo (2)
+        // - mié 25/11 -> 10 días hábiles (faltan 3) => en_plazo (3)
+        $p14 = $this->crearPedido([$producto], '2026-11-18 10:00');
+        $p13 = $this->crearPedido([$producto], '2026-11-19 10:00');
+        $p11 = $this->crearPedido([$producto], '2026-11-24 10:00');
+        $p10 = $this->crearPedido([$producto], '2026-11-25 10:00');
+
+        $tablero = $this->actingAs($this->admin)->getJson('/api/produccion/tablero')->assertOk()->json('data');
+        $this->assertSame(13, $tablero['dias_vencimiento']);
+        $this->assertTrue($tablero['puede_editar_configuracion']);
+
+        $porId = collect($tablero['pedidos'])->keyBy('id');
+        $this->assertSame(14, $porId[$p14->id]['dias_transcurridos']);
+        $this->assertSame('vencido', $porId[$p14->id]['plazo']['estado']);
+        $this->assertSame(-1, $porId[$p14->id]['plazo']['dias']);
+
+        $this->assertSame(13, $porId[$p13->id]['dias_transcurridos']);
+        $this->assertSame('vence_hoy', $porId[$p13->id]['plazo']['estado']);
+        $this->assertSame(0, $porId[$p13->id]['plazo']['dias']);
+        $this->assertSame('2026-12-10', $porId[$p13->id]['fecha_vencimiento']);
+
+        $this->assertSame(11, $porId[$p11->id]['dias_transcurridos']);
+        $this->assertSame('proximo', $porId[$p11->id]['plazo']['estado']);
+        $this->assertSame(2, $porId[$p11->id]['plazo']['dias']);
+
+        $this->assertSame(10, $porId[$p10->id]['dias_transcurridos']);
+        $this->assertSame('en_plazo', $porId[$p10->id]['plazo']['estado']);
+        $this->assertSame(3, $porId[$p10->id]['plazo']['dias']);
+
+        // Cambiar el umbral configurable a 10 días hábiles
+        $this->actingAs($this->admin)
+            ->patchJson('/api/produccion/configuracion', ['dias_vencimiento' => 10])
+            ->assertOk()
+            ->assertJsonPath('data.dias_vencimiento', 10)
+            ->assertJsonPath('data.puede_editar', true);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/produccion/configuracion')
+            ->assertOk()
+            ->assertJsonPath('data.dias_vencimiento', 10);
+
+        $tableroActualizado = $this->actingAs($this->admin)->getJson('/api/produccion/tablero')->assertOk()->json('data');
+        $this->assertSame(10, $tableroActualizado['dias_vencimiento']);
+
+        $porIdNuevo = collect($tableroActualizado['pedidos'])->keyBy('id');
+        // 11 días hábiles ahora supera 10 => vencido (-1)
+        $this->assertSame('vencido', $porIdNuevo[$p11->id]['plazo']['estado']);
+        $this->assertSame(-1, $porIdNuevo[$p11->id]['plazo']['dias']);
+        // 10 días hábiles ahora es exactamente el umbral => vence_hoy (0), NO vencido
+        $this->assertSame('vence_hoy', $porIdNuevo[$p10->id]['plazo']['estado']);
+        $this->assertSame(0, $porIdNuevo[$p10->id]['plazo']['dias']);
+    }
+
+    public function test_configuracion_produccion_valida_valores_y_permisos(): void
+    {
+        $this->actingAs($this->admin)
+            ->patchJson('/api/produccion/configuracion', ['dias_vencimiento' => 0])
+            ->assertStatus(422);
+
+        $this->actingAs($this->admin)
+            ->patchJson('/api/produccion/configuracion', ['dias_vencimiento' => 400])
+            ->assertStatus(422);
+
+        $rolOperario = Role::create(['name' => 'Operario', 'slug' => 'operario']);
+        $operario = User::create([
+            'name' => 'Op',
+            'email' => 'op-config@example.com',
+            'password' => bcrypt('x'),
+            'role_id' => $rolOperario->id,
+        ]);
+
+        $this->actingAs($operario)
+            ->getJson('/api/produccion/configuracion')
+            ->assertOk()
+            ->assertJsonPath('data.dias_vencimiento', 13)
+            ->assertJsonPath('data.puede_editar', false);
+
+        $this->actingAs($operario)
+            ->patchJson('/api/produccion/configuracion', ['dias_vencimiento' => 15])
+            ->assertForbidden();
+    }
+
+    public function test_actividad_recientes_incluye_todos_los_tipos_de_tareas_en_curso_y_completadas_ordenadas(): void
+    {
+        $producto = Producto::create(['nombre' => 'Llavero Grabado', 'precio' => 10]);
+        $eDiseno = Etapa::firstOrCreate(['nombre' => 'Diseño']);
+        $eImpresion = Etapa::firstOrCreate(['nombre' => 'Impresión DTF']);
+        $eLaser = Etapa::firstOrCreate(['nombre' => 'Grabado láser']);
+        $eArmado = Etapa::firstOrCreate(['nombre' => 'Armado']);
+
+        $epDiseno = EtapaProducto::create(['producto_id' => $producto->id, 'etapa_id' => $eDiseno->id, 'orden' => 1]);
+        $epImpresion = EtapaProducto::create(['producto_id' => $producto->id, 'etapa_id' => $eImpresion->id, 'orden' => 2]);
+        $epLaser = EtapaProducto::create(['producto_id' => $producto->id, 'etapa_id' => $eLaser->id, 'orden' => 3]);
+        $epArmado = EtapaProducto::create(['producto_id' => $producto->id, 'etapa_id' => $eArmado->id, 'orden' => 4]);
+
+        $rolOperario = Role::create(['name' => 'Operario', 'slug' => 'operario']);
+        $op1 = User::create(['name' => 'Ana', 'email' => 'ana@example.com', 'password' => bcrypt('x'), 'role_id' => $rolOperario->id]);
+        $op2 = User::create(['name' => 'Bruno', 'email' => 'bruno@example.com', 'password' => bcrypt('x'), 'role_id' => $rolOperario->id]);
+
+        $pedido = $this->crearPedido([$producto], '2026-12-09 09:00');
+
+        // 1. Completada más antigua (10/12 09:30)
+        $t1 = ResponsableEtapa::create([
+            'pedido_id' => $pedido->id,
+            'etapa_producto_id' => $epDiseno->id,
+            'user_id' => $op1->id,
+            'estado' => 'completado',
+            'fecha_inicio' => $this->utc('2026-12-10 08:30'),
+            'fecha_fin' => $this->utc('2026-12-10 09:30'),
+        ]);
+
+        // 2. En curso intermedia (iniciada 10/12 10:30 -> 90 min en curso respecto a 12:00)
+        $t2 = ResponsableEtapa::create([
+            'pedido_id' => $pedido->id,
+            'etapa_producto_id' => $epImpresion->id,
+            'user_id' => $op2->id,
+            'estado' => 'en_progreso',
+            'fecha_inicio' => $this->utc('2026-12-10 10:30'),
+            'fecha_fin' => null,
+        ]);
+
+        // 3. Completada sin fecha_fin explícita (fallback a updated_at = 10/12 11:00)
+        $t3 = ResponsableEtapa::create([
+            'pedido_id' => $pedido->id,
+            'etapa_producto_id' => $epLaser->id,
+            'user_id' => $op1->id,
+            'estado' => 'completado',
+            'fecha_inicio' => null,
+            'fecha_fin' => null,
+        ]);
+        DB::table('responsables_etapas')->where('id', $t3->id)->update(['updated_at' => $this->utc('2026-12-10 11:00')]);
+
+        // 4. En curso más reciente (iniciada 10/12 11:45 -> 15 min en curso)
+        $t4 = ResponsableEtapa::create([
+            'pedido_id' => $pedido->id,
+            'etapa_producto_id' => $epArmado->id,
+            'user_id' => $this->admin->id,
+            'estado' => 'en_progreso',
+            'fecha_inicio' => $this->utc('2026-12-10 11:45'),
+            'fecha_fin' => null,
+        ]);
+
+        // 5. Pendiente y bloqueada NO deben aparecer en recientes
+        ResponsableEtapa::create([
+            'pedido_id' => $pedido->id,
+            'etapa_producto_id' => $epArmado->id,
+            'user_id' => $op2->id,
+            'estado' => 'pendiente',
+        ]);
+        ResponsableEtapa::create([
+            'pedido_id' => $pedido->id,
+            'etapa_producto_id' => $epArmado->id,
+            'user_id' => $op2->id,
+            'estado' => 'bloqueada',
+        ]);
+
+        $data = $this->actingAs($this->admin)
+            ->getJson('/api/produccion/actividad')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame([$t4->id, $t3->id, $t2->id, $t1->id], array_column($data['recientes'], 'id'));
+        $this->assertSame(['en_progreso', 'completado', 'en_progreso', 'completado'], array_column($data['recientes'], 'estado'));
+        $this->assertSame(['Armado', 'Grabado láser', 'Impresión DTF', 'Diseño'], array_column($data['recientes'], 'etapa'));
+
+        // Verificar campos detallados en tarea en curso y completada
+        $rec0 = $data['recientes'][0];
+        $this->assertSame($pedido->codigo, $rec0['pedido_codigo']);
+        $this->assertSame($eArmado->id, $rec0['etapa_id']);
+        $this->assertSame('dynotest', $rec0['cliente']);
+        $this->assertSame('Llavero Grabado', $rec0['producto']);
+        $this->assertSame(10, $rec0['cantidad']);
+        $this->assertSame(15, $rec0['minutos_en_curso']);
+        $this->assertSame(15, $rec0['minutos']);
+        $this->assertNull($rec0['fin']);
+        $this->assertNotNull($rec0['inicio']);
+        $this->assertSame($rec0['inicio'], $rec0['actividad_at']);
+
+        $rec3 = $data['recientes'][3];
+        $this->assertSame('completado', $rec3['estado']);
+        $this->assertSame(60, $rec3['minutos']);
+        $this->assertNull($rec3['minutos_en_curso']);
+        $this->assertTrue($rec3['inicio_real']);
+        $this->assertNotNull($rec3['fin']);
+        $this->assertSame($rec3['fin'], $rec3['actividad_at']);
+
+        // Resumen exacto
+        $this->assertSame([
+            'en_curso' => 2,
+            'recientes_total' => 4,
+            'recientes_en_curso' => 2,
+            'recientes_completadas' => 2,
+            'limite' => 20,
+        ], $data['resumen']);
+
+        // Límite configurable y validación
+        $limitado = $this->actingAs($this->admin)
+            ->getJson('/api/produccion/actividad?limite=2')
+            ->assertOk()
+            ->json('data');
+        $this->assertCount(2, $limitado['recientes']);
+        $this->assertSame([$t4->id, $t3->id], array_column($limitado['recientes'], 'id'));
+        $this->assertSame(2, $limitado['resumen']['limite']);
+        $this->assertSame(2, $limitado['resumen']['en_curso']);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/produccion/actividad?limite=0')
+            ->assertUnprocessable();
+    }
 }

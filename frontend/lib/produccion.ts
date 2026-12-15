@@ -41,6 +41,7 @@ export interface PedidoActivo {
   saldo: number | null
   estimacion: Estimacion
   fecha_estimada: string
+  fecha_vencimiento: string
   dias_transcurridos: number
   plazo: { estado: EstadoPlazo; dias: number; orden: number }
 }
@@ -48,7 +49,14 @@ export interface PedidoActivo {
 export interface TableroData {
   pedidos: PedidoActivo[]
   con_saldos: boolean
+  dias_vencimiento: number
+  puede_editar_configuracion: boolean
   generado_at: string
+}
+
+export interface ConfiguracionProduccion {
+  dias_vencimiento: number
+  puede_editar: boolean
 }
 
 export interface MovimientoData {
@@ -58,35 +66,77 @@ export interface MovimientoData {
   totales: { nuevos: number; enviados: number }
 }
 
-export interface TareaActividad {
+export type EstadoTareaActividad = 'en_progreso' | 'completado'
+
+export interface TareaReciente {
   id: number
   pedido_id: number
+  pedido_codigo: string | null
   usuario_id: number | null
   usuario: string
+  etapa_id: number
   etapa: string
+  estado: EstadoTareaActividad
   cliente: string
   producto: string
   cantidad: number | null
+  inicio: string | null
   fin: string | null
+  actividad_at: string | null
   minutos: number | null
+  minutos_en_curso: number | null
+  inicio_real: boolean | null
+}
+
+export interface ResumenActividad {
+  en_curso: number
+  recientes_total: number
+  recientes_en_curso: number
+  recientes_completadas: number
+  limite: number
+}
+
+export interface TareaActividad {
+  id: number
+  pedido_id: number
+  pedido_codigo?: string | null
+  usuario_id: number | null
+  usuario: string
+  etapa_id?: number
+  etapa: string
+  estado?: EstadoTareaActividad
+  cliente: string
+  producto: string
+  cantidad: number | null
+  inicio?: string | null
+  fin: string | null
+  actividad_at?: string | null
+  minutos: number | null
+  minutos_en_curso?: number | null
   inicio_real: boolean | null
 }
 
 export interface TareaEnCurso {
   id: number
   pedido_id: number
+  pedido_codigo?: string | null
   usuario_id: number | null
   usuario: string
+  etapa_id?: number
   etapa: string
+  estado?: EstadoTareaActividad
   cliente: string
   producto: string
   cantidad: number | null
   inicio: string | null
+  actividad_at?: string | null
   minutos_en_curso: number | null
   ultima: TareaActividad | null
 }
 
 export interface ActividadData {
+  recientes?: TareaReciente[]
+  resumen?: ResumenActividad
   en_curso: TareaEnCurso[]
   sin_tarea: { usuario_id: number; usuario: string; ultima: TareaActividad | null }[]
   completadas: TareaActividad[]
@@ -179,8 +229,10 @@ export async function fetchMovimiento(dias: 7 | 30 | 90): Promise<MovimientoData
   return data.data
 }
 
-export async function fetchActividad(): Promise<ActividadData> {
-  const { data } = await api.get<Envoltorio<ActividadData>>('/produccion/actividad')
+export async function fetchActividad(limite?: number): Promise<ActividadData> {
+  const { data } = await api.get<Envoltorio<ActividadData>>('/produccion/actividad', {
+    params: limite ? { limite } : undefined,
+  })
   return data.data
 }
 
@@ -196,5 +248,17 @@ export async function fetchHistorialProduccion(params: { desde?: string; hasta?:
 
 export async function fetchFamiliasProducto(): Promise<FamiliaProducto[]> {
   const { data } = await api.get<Envoltorio<FamiliaProducto[]>>('/familias-producto')
+  return data.data
+}
+
+export async function fetchConfiguracionProduccion(): Promise<ConfiguracionProduccion> {
+  const { data } = await api.get<Envoltorio<ConfiguracionProduccion>>('/produccion/configuracion')
+  return data.data
+}
+
+export async function updateConfiguracionProduccion(dias_vencimiento: number): Promise<ConfiguracionProduccion> {
+  const { data } = await api.patch<Envoltorio<ConfiguracionProduccion>>('/produccion/configuracion', {
+    dias_vencimiento,
+  })
   return data.data
 }

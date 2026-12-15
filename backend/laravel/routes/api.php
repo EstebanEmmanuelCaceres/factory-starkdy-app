@@ -186,6 +186,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('actividad', [ProduccionController::class, 'actividad']);
         Route::get('tiempos', [ProduccionController::class, 'tiempos']);
         Route::get('historial', [ProduccionController::class, 'historial']);
+        Route::get('configuracion', [ProduccionController::class, 'configuracion']);
+        Route::patch('configuracion', [ProduccionController::class, 'actualizarConfiguracion']);
     });
     Route::get('familias-producto', [ProduccionController::class, 'familias']);
 
