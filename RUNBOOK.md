@@ -93,6 +93,30 @@ docker compose up -d --build
 
 ---
 
+### Conector MCP para Claude (solo lectura)
+
+Endpoint `POST /api/mcp` (paquete `laravel/mcp`). Herramientas: `pedidos_atrasados`, `buscar_pedidos`, `detalle_pedido`, `saldos_pendientes` y `stock_productos`.
+
+```bash
+# Crear un token (solo para usuarios admin; se muestra una sola vez)
+docker compose exec backend php artisan mcp:token crear admin@fabrica.com --dias=180
+
+# Ver y revocar tokens
+docker compose exec backend php artisan mcp:token listar
+docker compose exec backend php artisan mcp:token revocar 123
+
+# Conectarlo a Claude Code en local
+claude mcp add --transport http erp-local http://localhost:8000/api/mcp --header "Authorization: Bearer EL_TOKEN"
+```
+
+- El token lleva el permiso `mcp:leer`: sirve únicamente en `/api/mcp`. En el resto de la API da 401, y los tokens de la app dan 401 en el MCP.
+- Cada consulta corre en una transacción `READ ONLY` de PostgreSQL (`App\Mcp\Support\SoloLectura`). Las herramientas nuevas tienen que extender `App\Mcp\Tools\HerramientaErp` para heredarla.
+- `CACHE_STORE` no puede ser `database`: el cálculo de tiempos guarda en caché y la transacción lo rechazaría. Con `redis` funciona.
+
+**Para publicarlo en el VPS:** desplegar la rama ya mergeada con `update.sh` (instala `laravel/mcp`; no hay migraciones ni variables nuevas), confirmar `APP_DEBUG=false` y `CACHE_STORE=redis`, crear el token en el servidor y agregar en Claude un conector propio con la URL `https://app.starkdy.com.ar/api/mcp` y autenticación por API key enviada como `Authorization: Bearer`.
+
+---
+
 ## ⚠️ 5. Resolución de Problemas Comunes
 
 1. **Error de variables o CORS en Frontend (`NEXT_PUBLIC_API_URL`)**:
@@ -173,3 +197,4 @@ docker compose up -d --build
 | **10/12/2026** | **Restauración completa y reemplazo de base de datos (`factory_db.tar.gz`).** Se vaciaron y reimportaron de forma atómica las 45 tablas desde el paquete CSV de Adminer (removiendo BOM UTF-8 y normalizando valores booleanos vacíos a `false`), sincronizando todas las secuencias de PostgreSQL. Datos actualizados al 10/12/2026: 894 pedidos, 850 clientes, 207 productos, 529 variantes, 1.321 pagos, 52 remitos, 9 guías y 21 usuarios. | Se verificaron las 57 migraciones de Laravel en estado `Ran` (hasta `2026_12_09_000001_add_rubro_to_clientes_table`) y se limpió caché con `php artisan optimize:clear`. |
 | **10/12/2026** | **Vista Producción (reemplaza "Historial de Producción"): tablero en vivo, tiempos e historial por pedido.** **3 migraciones aditivas**: `2026_12_10_000001_create_familias_producto_table` (tabla `familias_producto` con 16 familias + columna `productos.familia_id`; clasifica los productos existentes por nombre con `ClasificadorFamilia`, y los productos nuevos sin familia se clasifican solos al crearse), `2026_12_10_000002_create_feriados_table` (feriados nacionales 2026 y los inamovibles de 2027) y `2026_12_10_000003_add_produccion_indexes` (índices en `responsables_etapas` y `pedido_productos`). **Rutas nuevas** (admin, supervisor, encargado, operario y diseño; los operarios no ven saldos): `GET /api/produccion/tablero`, `/movimiento?dias=7\|30\|90`, `/actividad`, `/tiempos`, `/historial?desde&hasta` y `GET /api/familias-producto`; `POST` y `PATCH /api/productos` aceptan `familia_id`. Servicios en `app/Services/Produccion/` (consultas de estado actual optimizadas en una sola pasada con `ROW_NUMBER()`, chunking de `whereIn` por 900, exclusión consistente de pedidos `cancelado`/`deleted_at` y serialización `{}` para `etapas.por_familia` vacío). **Frontend**: nueva página `/dashboard/produccion` con pestañas Tablero (se actualiza cada 30 s), Tiempos e Historial; `/dashboard/historial` redirige en servidor a la pestaña Historial; selector de familia en la edición de productos; se eliminó la carpeta obsoleta `frontend/components/historial/`. | Requiere `php artisan migrate --force` (lo hace `update.sh`) y rebuild de `frontend`. Reglas: días hábiles de lunes a viernes sin `feriados` (los trasladables de 2027 hay que cargarlos cuando se publiquen); estadísticas de los últimos 90 días hasta el primer `completado` (o el envío si nunca se marcó completado); plazo = P75 del producto si tiene ≥ 4 pedidos, si no el de su familia, si no el global; etapas sin "Iniciar" se miden desde el fin de la etapa anterior. Las estadísticas se cachean 15 min. Tests: `tests/Feature/ProduccionTest.php` (12 tests). |
 | **11/12/2026** | **Unificación de origen Tiendanube, nuevo origen MercadoLibre (prioridad `alta` automática) y `etapa_actual` en listado de pedidos.** Migración de datos `2026_12_11_000001_unificar_origen_tiendanube_en_pedidos`: normaliza `pedidos.canal_marketing = 'tiendanube_web'` → `'tiendanube'` y alinea `pedidos.origen = 'tiendanube'` cuando `canal_marketing = 'tiendanube'`. **Backend:** `Pedido::ORIGENES` (`manual`, `tiendanube`, `mercadolibre`) y `Pedido::CANALES_MARKETING` reemplaza `tiendanube_web` por `tiendanube` y suma `mercadolibre` (`AtribucionService` y `ReporteCampaniasService` actualizados); `Pedido::saving()` y `PedidoController` (`store`, `update`, `actualizarAtribucion`) sincronizan `origen`/`canal_marketing` y fuerzan `prioridad = 'alta'` automáticamente para pedidos `mercadolibre`; `GET /api/pedidos` suma filtro `?origen=` y adjunta `etapa_actual` + `etapas_activas` (una sola consulta por lote) para completar etapas vía `POST /api/operario/tasks/{id}/complete`. | Requiere `php artisan migrate --force` (lo hace `update.sh`) para normalizar registros históricos de `tiendanube_web`. Tests: `tests/Feature/OrigenYEtapaActualTest.php`, `tests/Unit/AtribucionServiceTest.php`, `tests/Feature/PedidoAtribucionTest.php`. |
+| **15/12/2026** | **Conector MCP de solo lectura para Claude.** Dependencia nueva `laravel/mcp` (y `symfony/yaml`). Endpoint `POST /api/mcp` en `routes/ai.php` con 5 herramientas en `app/Mcp/Tools`, middleware `AutenticarMcp` y comando `php artisan mcp:token`. `AppServiceProvider` separa los tokens: los del MCP (`mcp:leer`) solo sirven en `/api/mcp` y los de la app no sirven ahí. Tests en `McpErpTest`. | Requiere `composer install` en el servidor (lo hace `update.sh`). Sin migraciones ni variables nuevas. Uso y publicación en la sección 4. |
