@@ -16,6 +16,7 @@ import {
   fetchMovimiento,
   fetchTablero,
   fetchTiempos,
+  updateConfiguracionProduccion,
   type ActividadData,
   type FamiliaProducto,
   type HistorialData,
@@ -228,6 +229,14 @@ function ProduccionPage() {
     }
   }, [cargarTablero])
 
+  const guardarDiasVencimiento = useCallback(
+    async (dias: number) => {
+      await updateConfiguracionProduccion(dias)
+      await cargarTablero()
+    },
+    [cargarTablero],
+  )
+
   const subtitulo = TABS.find((t) => t.id === tab)?.subtitulo ?? ''
 
   return (
@@ -306,6 +315,7 @@ function ProduccionPage() {
           familias={familias}
           diasMovimiento={diasMovimiento}
           onDiasMovimiento={cambiarDiasMovimiento}
+          onGuardarDiasVencimiento={guardarDiasVencimiento}
           ahora={ahora}
         />
       )}

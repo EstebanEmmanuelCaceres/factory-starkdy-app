@@ -55,10 +55,21 @@ class Pedido extends Model
         'tipo' => self::TIPO_VENTA,
     ];
 
+    public const ORIGEN_MANUAL = 'manual';
+    public const ORIGEN_TIENDANUBE = 'tiendanube';
+    public const ORIGEN_MERCADOLIBRE = 'mercadolibre';
+
+    public const ORIGENES = [
+        self::ORIGEN_MANUAL,
+        self::ORIGEN_TIENDANUBE,
+        self::ORIGEN_MERCADOLIBRE,
+    ];
+
     public const CANALES_MARKETING = [
         'ctwa',
         'organico',
-        'tiendanube_web',
+        'tiendanube',
+        'mercadolibre',
         'local',
         'recomendacion',
         'otro',
@@ -77,6 +88,8 @@ class Pedido extends Model
         'tipo_pago',
         'origen',
         'tiendanube_order_id',
+        'mercadolibre_order_id',
+        'mercadolibre_pack_id',
         'tipo',
         'pedido_origen_id',
         'motivo_reposicion',
@@ -105,6 +118,12 @@ class Pedido extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (Pedido $pedido) {
+            if ($pedido->origen === self::ORIGEN_MERCADOLIBRE || $pedido->canal_marketing === self::ORIGEN_MERCADOLIBRE) {
+                $pedido->prioridad = 'alta';
+            }
+        });
+
         static::created(function (Pedido $pedido) {
             if ($pedido->historialEstados()->count() === 0) {
                 $initialState = $pedido->pendingInitialState ?? 'pendiente';

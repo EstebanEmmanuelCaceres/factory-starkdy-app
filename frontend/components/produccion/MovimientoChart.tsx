@@ -9,11 +9,11 @@ export const COLOR_ENVIADOS = '#EA580C'
 /** Barras agrupadas de pedidos nuevos vs enviados por día */
 export default function MovimientoChart({ datos }: { datos: MovimientoData }) {
   const dias = datos.dias
-  const W = 800
-  const H = 230
+  const W = 1120
+  const H = 250
   const x0 = 36
-  const x1 = 792
-  const base = 196
+  const x1 = 1110
+  const base = 216
   const top = 16
 
   const maximo = Math.max(5, ...dias.map((d) => Math.max(d.nuevos, d.enviados)))
@@ -24,9 +24,9 @@ export default function MovimientoChart({ datos }: { datos: MovimientoData }) {
   for (let v = 0; v <= tope; v += paso) marcas.push(v)
 
   const g = (x1 - x0) / Math.max(1, dias.length)
-  const bw = Math.max(2, Math.min(15, g * 0.36))
+  const bw = Math.max(3, Math.min(18, g * 0.36))
   // Con muchos días se muestra una etiqueta cada tanto
-  const cadaCuanto = Math.max(1, Math.ceil(dias.length / 16))
+  const cadaCuanto = Math.max(1, Math.ceil(dias.length / 22))
 
   return (
     <svg

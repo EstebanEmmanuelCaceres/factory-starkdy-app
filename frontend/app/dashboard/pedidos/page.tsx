@@ -7,6 +7,7 @@ import OrderImageGallery from '@/components/OrderImageGallery'
 import Modal from '@/components/Modal'
 import PedidoDetailModal from '@/components/PedidoDetailModal'
 import PedidoOrigenBadge from '@/components/PedidoOrigenBadge'
+import OperarioStagePopoverBadge from '@/components/OperarioStagePopoverBadge'
 import PedidosAccionMasiva from '@/components/PedidosAccionMasiva'
 import ProgressBar from '@/components/ProgressBar'
 import EditPedidoModal from '@/components/EditPedidoModal'
@@ -377,6 +378,18 @@ function PedidosPageContent() {
       }
     } finally {
       if (requestId === requestIdRef.current) setLoading(false)
+    }
+  }
+
+  // Refresco silencioso tras completar una etapa desde el listado (sin parpadeo de loading)
+  const refreshPedidosSilently = async () => {
+    try {
+      const pedidosData = await fetchPedidos(
+        buildPedidoFilters(searchQuery, filterPrioridad, filterEstado, filterVendedor, filterCanal, filterCampania)
+      )
+      setPedidos(pedidosData)
+    } catch (err) {
+      console.error('Error al refrescar pedidos:', err)
     }
   }
 
@@ -1093,7 +1106,7 @@ function PedidosPageContent() {
       if (filterCanal === 'sin_dato') {
         if (p.atribucion_tipo !== 'sin_dato' && (p.atribucion_tipo || p.canal_marketing)) return false
       } else if (filterCanal) {
-        if (p.canal_marketing !== filterCanal) return false
+        if (p.canal_marketing !== filterCanal && p.origen !== filterCanal) return false
       }
 
       // Filtro por campaña de Meta
@@ -1235,7 +1248,7 @@ function PedidosPageContent() {
 
   return (
     <RoleGuard allowedRoles={['admin', 'supervisor', 'encargado', 'vendedor', 'disenador', 'disenadora', 'operario', 'operator']}>
-      <main className="page-content p-6 text-white">
+      <main className="page-content p-3 sm:p-6 text-white">
         {/* Notificaciones */}
         {successMessage && (
           <div className="fixed top-4 right-4 z-50 bg-emerald-500 text-white px-4 py-3 rounded-lg shadow-xl border border-emerald-400 flex items-center gap-2 animate-bounce">
@@ -1286,7 +1299,7 @@ function PedidosPageContent() {
           <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
             <div className="flex flex-wrap items-center gap-3 flex-1">
               {/* Buscador */}
-              <div className="relative flex-1 min-w-[240px]">
+              <div className="relative flex-1 min-w-0 w-full sm:min-w-[240px]">
                 <input
                   type="text"
                   placeholder="Buscar por cliente, empresa o producto..."
@@ -1447,21 +1460,26 @@ function PedidosPageContent() {
                     pedido.productos?.[0]?.imagenes?.[0]?.url
 
                   const isAlta = pedido.prioridad === 'alta'
+                  const isMercadoLibre = pedido.origen === 'mercadolibre' || pedido.canal_marketing === 'mercadolibre'
 
                   return (
                     <div
                       key={pedido.id}
                       onClick={(e) => handleRowClick(e, pedido)}
-                      className={`border rounded-2xl p-4 space-y-3.5 shadow-xl text-left cursor-pointer transition ${
-                        isAlta
-                          ? 'bg-[#290505] hover:border-rose-700/70'
-                          : 'bg-slate-900 hover:border-slate-700'
+                      className={`overflow-hidden border rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xl text-left cursor-pointer transition ${
+                        isMercadoLibre
+                          ? 'bg-[#2b2305] hover:border-yellow-500/70'
+                          : isAlta
+                            ? 'bg-[#290505] hover:border-rose-700/70'
+                            : 'bg-slate-900 hover:border-slate-700'
                       } ${
                         seleccionados.includes(pedido.id)
                           ? 'border-blue-500/60'
-                          : isAlta
-                            ? 'border-rose-900/70'
-                            : 'border-slate-800'
+                          : isMercadoLibre
+                            ? 'border-yellow-500/50'
+                            : isAlta
+                              ? 'border-rose-900/70'
+                              : 'border-slate-800'
                       }`}
                     >
                       {isAdmin && (
@@ -1488,33 +1506,59 @@ function PedidosPageContent() {
                         />
                       </div>
 
-                      {/* Info del pedido: Empresa + Cliente (izq) y Prioridad + Estado (der) */}
-                      <div className="flex items-start justify-between gap-3 pt-1">
-                        <div className="flex flex-col min-w-0 flex-1">
-                          <span className="font-bold text-white text-base sm:text-lg tracking-tight truncate">
-                            {pedido.cliente?.nombre_empresa || pedido.cliente?.nombre_cliente || `Pedido #${pedido.id}`}
-                          </span>
-                          <span className="text-xs text-slate-400 font-medium truncate mt-0.5">
-                            {pedido.cliente?.nombre_empresa && pedido.cliente?.nombre_cliente
-                              ? `${pedido.cliente.nombre_cliente} • #${pedido.id}`
-                              : `#${pedido.id}`}
-                          </span>
-                          <PedidoOrigenBadge pedido={pedido} className="mt-1.5" />
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          {isAlta ? (
-                            <span className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-red-500/20 text-red-300 border border-red-500/40">
-                              Prioridad: Alta
+                      {/* Info del pedido: Empresa + Cliente (izq) y Prioridad (der), con Estado en fila propia para evitar desbordes */}
+                      <div className="space-y-2.5 pt-1">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex flex-col min-w-0 flex-1">
+                            <span className="font-bold text-white text-base sm:text-lg leading-snug tracking-tight truncate">
+                              {pedido.cliente?.nombre_empresa || pedido.cliente?.nombre_cliente || `Pedido #${pedido.id}`}
                             </span>
+                            {pedido.cliente?.nombre_empresa && pedido.cliente?.nombre_cliente && (
+                              <span className="text-xs text-slate-400 font-medium truncate mt-0.5">
+                                {pedido.cliente.nombre_cliente}
+                              </span>
+                            )}
+                            <span className="text-xs font-mono text-slate-500 mt-0.5">
+                              #{pedido.id}
+                            </span>
+                            <PedidoOrigenBadge pedido={pedido} className="mt-1.5" />
+                          </div>
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            {isAlta ? (
+                              <span className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-red-500/20 text-red-300 border border-red-500/40">
+                                Prioridad: Alta
+                              </span>
+                            ) : (
+                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-[10px] font-extrabold capitalize ${getPriorityBadgeClass(pedido.prioridad)}`}>
+                                {pedido.prioridad}
+                              </span>
+                            )}
+                            <ReposicionBadge pedido={pedido} />
+                          </div>
+                        </div>
+
+                        {/* Estado / Etapa actual en fila completa para que no aplaste Empresa/Cliente */}
+                        <div className="flex flex-wrap items-center gap-2 min-w-0 pt-2 border-t border-slate-800/70">
+                          {isOperario && pedido.estado === 'en_progreso' ? (
+                            <OperarioStagePopoverBadge
+                              etapaActual={pedido.etapa_actual}
+                              etapasActivas={pedido.etapas_activas}
+                              productosCount={pedido.productos_count ?? pedido.productos?.length ?? 1}
+                              compact
+                              onActionCompleted={async (etapa, action) => {
+                                showNotification(
+                                  action === 'start'
+                                    ? `Etapa "${etapa.nombre}" iniciada`
+                                    : `Etapa "${etapa.nombre}" completada`
+                                )
+                                await refreshPedidosSilently()
+                              }}
+                            />
                           ) : (
-                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-[10px] font-extrabold capitalize ${getPriorityBadgeClass(pedido.prioridad)}`}>
-                              {pedido.prioridad}
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${getStatusBadgeClass(pedido.estado)}`}>
+                              {getStatusLabel(pedido.estado)}
                             </span>
                           )}
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${getStatusBadgeClass(pedido.estado)}`}>
-                            {getStatusLabel(pedido.estado)}
-                          </span>
-                          <ReposicionBadge pedido={pedido} />
                         </div>
                       </div>
 
@@ -1603,40 +1647,40 @@ function PedidosPageContent() {
                         )}
                       </div>
 
-                      {/* Barra de Acciones */}
-                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
-                        {pedido.estado === 'pendiente' && (
-                          <button
-                            onClick={async () => {
-                              try {
-                                const updated = await updatePedido(pedido.id, { estado: 'listo_para_produccion' })
-                                showNotification('Pedido enviado a producción correctamente')
-                                setPedidos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
-                                if (selectedPedidoForView && selectedPedidoForView.id === updated.id) {
-                                  setSelectedPedidoForView(updated)
+                      {/* Barra de Acciones (oculta para operarios, igual que en escritorio) */}
+                      {!isOperario && (
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                          {pedido.estado === 'pendiente' && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  const updated = await updatePedido(pedido.id, { estado: 'listo_para_produccion' })
+                                  showNotification('Pedido enviado a producción correctamente')
+                                  setPedidos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+                                  if (selectedPedidoForView && selectedPedidoForView.id === updated.id) {
+                                    setSelectedPedidoForView(updated)
+                                  }
+                                  loadData()
+                                } catch (err: unknown) {
+                                  setError(err instanceof Error ? err.message : 'Error al enviar a producción')
                                 }
-                                loadData()
-                              } catch (err: unknown) {
-                                setError(err instanceof Error ? err.message : 'Error al enviar a producción')
-                              }
-                            }}
-                            className="bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-xs px-2.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-1"
-                            title="Pasar pedido a 'Listo para producción'"
+                              }}
+                              className="bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-xs px-2.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-1"
+                              title="Pasar pedido a 'Listo para producción'"
+                            >
+                              🚀 Habilitar Producción
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleOpenViewModal(pedido)}
+                            className="text-slate-200 hover:text-white px-3 py-1.5 bg-slate-950 border border-slate-800 hover:bg-slate-800 rounded-xl transition text-xs flex items-center gap-1.5 font-semibold"
+                            title="Ver detalles del pedido"
                           >
-                            🚀 Habilitar Producción
+                            👁️ <span className="text-xs">Ver</span>
                           </button>
-                        )}
-                        <button
-                          onClick={() => handleOpenViewModal(pedido)}
-                          className="text-slate-200 hover:text-white px-3 py-1.5 bg-slate-950 border border-slate-800 hover:bg-slate-800 rounded-xl transition text-xs flex items-center gap-1.5 font-semibold"
-                          title="Ver detalles del pedido"
-                        >
-                          👁️ <span className="text-xs">Ver</span>
-                        </button>
-                        <BotonReponer pedido={pedido} onClick={handleReponer} />
-                        <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} />
-                        <BotonGuia pedido={pedido} onCambio={handleGuiaCambio} onMensaje={showNotification} onError={setError} />
-                        {!isOperario && (
+                          <BotonReponer pedido={pedido} onClick={handleReponer} />
+                          <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} />
+                          <BotonGuia pedido={pedido} onCambio={handleGuiaCambio} onMensaje={showNotification} onError={setError} />
                           <button
                             onClick={() => handleDelete(pedido.id)}
                             className="text-rose-400 hover:text-rose-300 p-2 bg-slate-950 border border-slate-800 hover:bg-rose-500/10 rounded-xl transition text-xs flex items-center gap-1 font-semibold"
@@ -1644,8 +1688,8 @@ function PedidosPageContent() {
                           >
                             🗑️
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -1693,7 +1737,9 @@ function PedidosPageContent() {
                       <th onClick={() => handleSort('user')} className={`${CELL_MID} cursor-pointer hover:text-white transition`}>
                         Registrado por{sortArrow('user')}
                       </th>
-                      <th className={`${CELL_LAST} text-right`}>Acciones</th>
+                      {!isOperario && (
+                        <th className={`${CELL_LAST} text-right`}>Acciones</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
@@ -1701,17 +1747,20 @@ function PedidosPageContent() {
                       const coverUrl = getPedidoCoverUrl(pedido)
                       const fecha = formatFechaCorta(pedido.created_at)
                       const isAlta = pedido.prioridad === 'alta'
+                      const isMercadoLibre = pedido.origen === 'mercadolibre' || pedido.canal_marketing === 'mercadolibre'
 
                       return (
                         <tr
                           key={pedido.id}
                           onClick={(e) => handleRowClick(e, pedido)}
                           className={`text-slate-300 transition duration-100 cursor-pointer ${
-                            isAlta
-                              ? 'bg-[#290505] hover:bg-[#380909]'
-                              : seleccionados.includes(pedido.id)
-                                ? 'bg-blue-500/5 hover:bg-slate-800/40'
-                                : 'hover:bg-slate-800/40'
+                            isMercadoLibre
+                              ? 'bg-[#2b2305] hover:bg-[#3a2f08]'
+                              : isAlta
+                                ? 'bg-[#290505] hover:bg-[#380909]'
+                                : seleccionados.includes(pedido.id)
+                                  ? 'bg-blue-500/5 hover:bg-slate-800/40'
+                                  : 'hover:bg-slate-800/40'
                           }`}
                         >
                           {isAdmin && (
@@ -1727,25 +1776,26 @@ function PedidosPageContent() {
                           )}
                           {/* Miniatura (abre las imágenes del pedido) + empresa / cliente */}
                           <td className={CELL_FIRST}>
-                            <div className="flex items-center gap-3 2xl:gap-4">
+                            <div className="flex items-center gap-3.5 2xl:gap-4">
                               <PedidoThumbnail
                                 url={coverUrl}
                                 alt={`Portada ${pedido.codigo}`}
-                                className="w-24 h-14 2xl:w-28 2xl:h-16"
+                                className="w-36 h-20 2xl:w-44 2xl:h-24"
                                 onClick={coverUrl ? undefined : () => handleOpenImagesModal(pedido)}
                                 title={coverUrl ? undefined : 'Sin imagen - Hacer clic para agregar'}
                               />
-                              <div className="min-w-[6.5rem] max-w-[14rem]">
+                              <div className="min-w-[6rem] max-w-[12rem]">
                                 <span className="block font-bold text-white text-base leading-snug">
                                   {pedido.cliente?.nombre_empresa || pedido.cliente?.nombre_cliente || `Pedido #${pedido.id}`}
                                 </span>
-                                {pedido.cliente?.nombre_empresa && pedido.cliente?.nombre_cliente ? (
-                                  <span className="block mt-1 text-xs font-medium text-slate-400">
-                                    {pedido.cliente.nombre_cliente} • #{pedido.id}
+                                {pedido.cliente?.nombre_empresa && pedido.cliente?.nombre_cliente && (
+                                  <span className="block mt-0.5 text-xs font-medium text-slate-400">
+                                    {pedido.cliente.nombre_cliente}
                                   </span>
-                                ) : (
-                                  <span className="block mt-1 text-xs font-mono text-slate-500">#{pedido.id}</span>
                                 )}
+                                <span className="block mt-0.5 text-xs font-mono text-slate-500">
+                                  #{pedido.id}
+                                </span>
                                 <PedidoOrigenBadge pedido={pedido} className="mt-1.5" />
                               </div>
                             </div>
@@ -1788,9 +1838,25 @@ function PedidosPageContent() {
                                   Prioridad: Alta
                                 </span>
                               )}
-                              <span className={`inline-flex items-center whitespace-nowrap px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${getStatusBadgeClass(pedido.estado)}`}>
-                                {getStatusLabel(pedido.estado)}
-                              </span>
+                              {isOperario && pedido.estado === 'en_progreso' ? (
+                                <OperarioStagePopoverBadge
+                                  etapaActual={pedido.etapa_actual}
+                                  etapasActivas={pedido.etapas_activas}
+                                  productosCount={pedido.productos_count ?? pedido.productos?.length ?? 1}
+                                  onActionCompleted={async (etapa, action) => {
+                                    showNotification(
+                                      action === 'start'
+                                        ? `Etapa "${etapa.nombre}" iniciada`
+                                        : `Etapa "${etapa.nombre}" completada`
+                                    )
+                                    await refreshPedidosSilently()
+                                  }}
+                                />
+                              ) : (
+                                <span className={`inline-flex items-center whitespace-nowrap px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${getStatusBadgeClass(pedido.estado)}`}>
+                                  {getStatusLabel(pedido.estado)}
+                                </span>
+                              )}
                               <ReposicionBadge pedido={pedido} />
                               {pedido.progreso && (
                                 <ProgressBar value={pedido.progreso.porcentaje} className="w-40" title="Etapas completadas del pedido" />
@@ -1846,20 +1912,20 @@ function PedidosPageContent() {
                           )}
                           <td className={`${CELL_MID} text-sm text-slate-400`}>{pedido.user?.name || 'Desconocido'}</td>
 
-                          <td className={CELL_LAST}>
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => handleOpenViewModal(pedido)}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 transition hover:bg-blue-500/10 hover:text-blue-300"
-                                title="Ver detalles del pedido (Trello)"
-                                aria-label="Ver detalles del pedido"
-                              >
-                                👁️
-                              </button>
-                              <BotonReponer pedido={pedido} onClick={handleReponer} variante="icono" />
-                              <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} variante="icono" />
-                              <BotonGuia pedido={pedido} onCambio={handleGuiaCambio} onMensaje={showNotification} onError={setError} variante="icono" />
-                              {!isOperario && (
+                          {!isOperario && (
+                            <td className={CELL_LAST}>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => handleOpenViewModal(pedido)}
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 transition hover:bg-blue-500/10 hover:text-blue-300"
+                                  title="Ver detalles del pedido (Trello)"
+                                  aria-label="Ver detalles del pedido"
+                                >
+                                  👁️
+                                </button>
+                                <BotonReponer pedido={pedido} onClick={handleReponer} variante="icono" />
+                                <BotonRemito pedido={pedido} onGenerado={handleRemitoGenerado} onError={setError} variante="icono" />
+                                <BotonGuia pedido={pedido} onCambio={handleGuiaCambio} onMensaje={showNotification} onError={setError} variante="icono" />
                                 <button
                                   onClick={() => handleDelete(pedido.id)}
                                   className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-rose-400 transition hover:bg-rose-500/10 hover:text-rose-300"
@@ -1868,9 +1934,9 @@ function PedidosPageContent() {
                                 >
                                   🗑️
                                 </button>
-                              )}
-                            </div>
-                          </td>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       )
                     })}

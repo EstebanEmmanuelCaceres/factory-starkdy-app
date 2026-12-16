@@ -40,18 +40,18 @@ class OperarioTaskController extends Controller
             'etapaProducto.dependencias.etapa',
             'user'
         ])
-            ->whereIn('estado', ['pendiente', 'en_progreso', 'bloqueada'])
+            ->whereIn('responsables_etapas.estado', ['pendiente', 'en_progreso', 'bloqueada'])
             ->whereHas('pedido.ultimoEstado', function ($q) {
                 $q->where('estado', '!=', 'pendiente');
             });
 
         if ($user && $user->role?->slug === 'encargado') {
-            $query->where('user_id', $user->id);
+            $query->where('responsables_etapas.user_id', $user->id);
         } elseif ($user && !$user->isAdminOrEncargado()) {
             $userCategoryIds = $user->categorias()->pluck('categorias.id')->toArray();
 
             $query->where(function ($q) use ($user, $userCategoryIds) {
-                $q->where('user_id', $user->id);
+                $q->where('responsables_etapas.user_id', $user->id);
 
                 if (!empty($userCategoryIds)) {
                     $q->orWhereHas('etapaProducto.etapa.categorias', function ($cq) use ($userCategoryIds) {
@@ -63,11 +63,11 @@ class OperarioTaskController extends Controller
             $targetUser = User::find($request->input('user_id'));
             if ($targetUser) {
                 if ($targetUser->role?->slug === 'encargado') {
-                    $query->where('user_id', $targetUser->id);
+                    $query->where('responsables_etapas.user_id', $targetUser->id);
                 } elseif (!$targetUser->isAdminOrEncargado()) {
                     $targetCategoryIds = $targetUser->categorias()->pluck('categorias.id')->toArray();
                     $query->where(function ($q) use ($targetUser, $targetCategoryIds) {
-                        $q->where('user_id', $targetUser->id);
+                        $q->where('responsables_etapas.user_id', $targetUser->id);
 
                         if (!empty($targetCategoryIds)) {
                             $q->orWhereHas('etapaProducto.etapa.categorias', function ($cq) use ($targetCategoryIds) {
@@ -86,7 +86,31 @@ class OperarioTaskController extends Controller
             });
         }
 
-        $tasks = $query->orderBy('created_at', 'asc')->get();
+        $sortBy = $request->input('sort_by', 'created_at');
+        $sortDir = strtolower((string) $request->input('sort_dir', 'asc')) === 'desc' ? 'desc' : 'asc';
+
+        if ($sortBy === 'fecha_entrega') {
+            $query
+                ->leftJoin('pedidos', 'pedidos.id', '=', 'responsables_etapas.pedido_id')
+                ->select('responsables_etapas.*')
+                ->orderByRaw('CASE WHEN pedidos.fecha_entrega IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('pedidos.fecha_entrega', $sortDir)
+                ->orderBy('responsables_etapas.created_at', 'asc')
+                ->orderBy('responsables_etapas.id', 'asc');
+        } else {
+            $query
+                ->orderBy('responsables_etapas.created_at', $sortDir)
+                ->orderBy('responsables_etapas.id', 'asc');
+        }
+
+        $paginator = null;
+        if ($request->filled('per_page')) {
+            $perPage = max(1, min(100, (int) $request->input('per_page')));
+            $paginator = $query->paginate($perPage);
+            $tasks = $paginator->getCollection();
+        } else {
+            $tasks = $query->get();
+        }
 
         foreach ($tasks as $task) {
             $depsInfo = [];
@@ -128,10 +152,21 @@ class OperarioTaskController extends Controller
             }
         }
 
-        return response()->json([
+        $response = [
             'status' => 'success',
-            'data' => $tasks
-        ]);
+            'data' => $tasks->values(),
+        ];
+
+        if ($paginator !== null) {
+            $response['meta'] = [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ];
+        }
+
+        return response()->json($response);
     }
 
     /**

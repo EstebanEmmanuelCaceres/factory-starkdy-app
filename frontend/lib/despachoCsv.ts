@@ -2,6 +2,17 @@ import type { Pedido } from './pedidos'
 import { parseNombreApellido } from './andreaniNormalizer'
 
 /**
+ * Determina si un pedido proviene de Mercado Libre (se excluye del CSV de despacho Andreani).
+ */
+export function isPedidoMercadoLibre(pedido: Pedido): boolean {
+  return (
+    pedido.origen === 'mercadolibre' ||
+    pedido.canal_marketing === 'mercadolibre' ||
+    Boolean(pedido.mercadolibre_order_id)
+  )
+}
+
+/**
  * Escapa un valor para formato CSV estándar (RFC 4180).
  */
 function escapeCsvField(value: string | number | null | undefined, separator = ','): string {
@@ -128,16 +139,18 @@ function mapPedidoToRowData(pedido: Pedido, options: DespachoCsvOptions = {}): R
 
 /**
  * Genera el archivo CSV con la plantilla oficial para envíos a domicilio.
+ * Excluye automáticamente los pedidos de Mercado Libre.
  */
 export function buildDespachoClientesCsv(
   pedidos: Pedido[],
   options: DespachoCsvOptions = {},
   separator = ','
 ): string {
+  const pedidosExportables = pedidos.filter((p) => !isPedidoMercadoLibre(p))
   const row1 = separator === ',' ? ANDREANI_ROW_1 : ANDREANI_ROW_1.split(',').join(separator)
   const row2 = ANDREANI_HEADERS.map((h) => escapeCsvField(h, separator)).join(separator)
 
-  const rows = pedidos.map((pedido) => {
+  const rows = pedidosExportables.map((pedido) => {
     const data = mapPedidoToRowData(pedido, options)
     const fields = [
       data.paqueteGuardado,
@@ -173,9 +186,10 @@ export function downloadDespachoClientesCsv(
   options: DespachoCsvOptions = {},
   filenamePrefix = 'despacho_andreani'
 ): void {
-  if (pedidos.length === 0) return
+  const pedidosExportables = pedidos.filter((p) => !isPedidoMercadoLibre(p))
+  if (pedidosExportables.length === 0) return
 
-  const csvContent = buildDespachoClientesCsv(pedidos, options)
+  const csvContent = buildDespachoClientesCsv(pedidosExportables, options)
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
 

@@ -1,8 +1,16 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import PedidoThumbnail from '@/components/PedidoThumbnail'
-import type { ActividadData, EstadoPlazo, FamiliaProducto, MovimientoData, PedidoActivo, TableroData } from '@/lib/produccion'
+import type {
+  ActividadData,
+  EstadoPlazo,
+  FamiliaProducto,
+  MovimientoData,
+  PedidoActivo,
+  TableroData,
+  TareaReciente,
+} from '@/lib/produccion'
 import MovimientoChart, { COLOR_ENVIADOS, COLOR_NUEVOS } from './MovimientoChart'
 import {
   Avatar,
@@ -39,6 +47,7 @@ interface Props {
   familias: FamiliaProducto[]
   diasMovimiento: 7 | 30 | 90
   onDiasMovimiento: (d: 7 | 30 | 90) => void
+  onGuardarDiasVencimiento: (dias: number) => Promise<void>
   ahora: number
 }
 
@@ -57,6 +66,7 @@ export default function TableroTab({
   familias,
   diasMovimiento,
   onDiasMovimiento,
+  onGuardarDiasVencimiento,
   ahora,
 }: Props) {
   const [busqueda, setBusqueda] = useState('')
@@ -65,6 +75,52 @@ export default function TableroTab({
   const [plazo, setPlazo] = useState<FiltroPlazo>('')
   const [soloConSaldo, setSoloConSaldo] = useState(false)
   const [visibles, setVisibles] = useState(FILAS_POR_PAGINA)
+
+  const diasVencimiento = tablero?.dias_vencimiento ?? 13
+  const puedeEditarConfig = tablero?.puede_editar_configuracion ?? false
+  const [diasInput, setDiasInput] = useState(String(diasVencimiento))
+  const [guardandoDias, setGuardandoDias] = useState(false)
+  const [errorDias, setErrorDias] = useState('')
+  const [okDias, setOkDias] = useState(false)
+  const okTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    setDiasInput(String(diasVencimiento))
+  }, [diasVencimiento])
+
+  useEffect(() => {
+    return () => {
+      if (okTimeoutRef.current) clearTimeout(okTimeoutRef.current)
+    }
+  }, [])
+
+  const parsedDias = /^\d+$/.test(diasInput.trim()) ? Number.parseInt(diasInput.trim(), 10) : Number.NaN
+  const diasValido = Number.isInteger(parsedDias) && parsedDias >= 1 && parsedDias <= 365
+  const diasCambio = diasValido && parsedDias !== diasVencimiento
+
+  const handleGuardarDias = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!puedeEditarConfig || guardandoDias) return
+    if (!diasValido) {
+      setErrorDias('Ingresá un número entero entre 1 y 365.')
+      return
+    }
+    if (!diasCambio) return
+
+    setErrorDias('')
+    setOkDias(false)
+    setGuardandoDias(true)
+    try {
+      await onGuardarDiasVencimiento(parsedDias)
+      setOkDias(true)
+      if (okTimeoutRef.current) clearTimeout(okTimeoutRef.current)
+      okTimeoutRef.current = setTimeout(() => setOkDias(false), 3000)
+    } catch (err) {
+      setErrorDias(err instanceof Error && err.message ? err.message : 'No se pudo guardar el umbral de vencimiento.')
+    } finally {
+      setGuardandoDias(false)
+    }
+  }
 
   useEffect(() => {
     setVisibles(FILAS_POR_PAGINA)
@@ -125,6 +181,52 @@ export default function TableroTab({
   }, [base])
   const maxCarga = Math.max(1, ...carga.map((c) => c.activos))
 
+  // Lista unificada de las últimas tareas (todos los tipos/etapas, tanto iniciadas/en curso como completadas)
+  const tareasRecientes: TareaReciente[] = useMemo(() => {
+    if (!actividad) return []
+    if (Array.isArray(actividad.recientes)) return actividad.recientes
+    // Fallback por compatibilidad si el endpoint no enviara `recientes`
+    const enCursoFallback: TareaReciente[] = (actividad.en_curso ?? []).map((t) => ({
+      id: t.id,
+      pedido_id: t.pedido_id,
+      pedido_codigo: t.pedido_codigo ?? null,
+      usuario_id: t.usuario_id,
+      usuario: t.usuario,
+      etapa_id: t.etapa_id ?? 0,
+      etapa: t.etapa,
+      estado: 'en_progreso',
+      cliente: t.cliente,
+      producto: t.producto,
+      cantidad: t.cantidad,
+      inicio: t.inicio,
+      fin: null,
+      actividad_at: t.actividad_at ?? t.inicio,
+      minutos: t.minutos_en_curso,
+      minutos_en_curso: t.minutos_en_curso,
+      inicio_real: true,
+    }))
+    const completadasFallback: TareaReciente[] = (actividad.completadas ?? []).map((t) => ({
+      id: t.id,
+      pedido_id: t.pedido_id,
+      pedido_codigo: t.pedido_codigo ?? null,
+      usuario_id: t.usuario_id,
+      usuario: t.usuario,
+      etapa_id: t.etapa_id ?? 0,
+      etapa: t.etapa,
+      estado: 'completado',
+      cliente: t.cliente,
+      producto: t.producto,
+      cantidad: t.cantidad,
+      inicio: t.inicio ?? null,
+      fin: t.fin,
+      actividad_at: t.actividad_at ?? t.fin,
+      minutos: t.minutos,
+      minutos_en_curso: null,
+      inicio_real: t.inicio_real,
+    }))
+    return [...enCursoFallback, ...completadasFallback].slice(0, TAREAS_EN_LISTA)
+  }, [actividad])
+
   if (!tablero) {
     return cargando ? (
       <Cargando texto="Cargando pedidos en producción…" />
@@ -145,11 +247,11 @@ export default function TableroTab({
 
   const balance = movimiento ? movimiento.totales.nuevos - movimiento.totales.enviados : 0
 
-  // Lista de tareas: en curso, operarios sin tarea y completadas hasta llegar a 20
-  const enCurso = actividad?.en_curso ?? []
-  const sinTarea = actividad?.sin_tarea ?? []
-  const lugarCompletadas = Math.max(0, TAREAS_EN_LISTA - enCurso.length - sinTarea.length)
-  const completadas = (actividad?.completadas ?? []).slice(0, Math.max(lugarCompletadas, 5))
+  const limiteTareas = actividad?.resumen?.limite ?? TAREAS_EN_LISTA
+  const countEnCurso =
+    actividad?.resumen?.recientes_en_curso ?? tareasRecientes.filter((t) => t.estado === 'en_progreso').length
+  const countCompletadas =
+    actividad?.resumen?.recientes_completadas ?? tareasRecientes.filter((t) => t.estado === 'completado').length
 
   return (
     <div className="flex flex-col gap-5">
@@ -184,6 +286,48 @@ export default function TableroTab({
             Solo con saldo
           </label>
         )}
+        <div className="ml-auto flex flex-col items-end gap-1">
+          {puedeEditarConfig ? (
+            <form onSubmit={handleGuardarDias} className="flex flex-wrap items-center gap-2 bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5">
+              <label htmlFor="produccion-dias-vencimiento" className="text-[13px] text-slate-300 whitespace-nowrap">
+                Vencido si supera
+              </label>
+              <input
+                id="produccion-dias-vencimiento"
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                inputMode="numeric"
+                value={diasInput}
+                onChange={(e) => {
+                  setDiasInput(e.target.value)
+                  if (errorDias) setErrorDias('')
+                  if (okDias) setOkDias(false)
+                }}
+                disabled={guardandoDias}
+                aria-label="Días hábiles para considerar un pedido vencido"
+                className="w-16 h-8 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-lg px-2 text-center font-mono text-sm font-bold text-white outline-none disabled:opacity-60"
+              />
+              <span className="text-[13px] text-slate-400 whitespace-nowrap">días háb.</span>
+              <button
+                type="submit"
+                disabled={guardandoDias || !diasCambio}
+                className="h-8 px-3 rounded-lg bg-[#D41515] hover:bg-red-600 text-white text-xs font-bold cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {guardandoDias ? 'Guardando…' : 'Guardar'}
+              </button>
+              {okDias && <span className="text-xs font-semibold text-emerald-400">Guardado</span>}
+            </form>
+          ) : (
+            <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-xl px-3 h-11 text-[13px] text-slate-300 whitespace-nowrap">
+              <span className="text-slate-400">Vencido:</span>
+              <span className="font-mono font-bold text-white">&gt; {diasVencimiento}</span>
+              <span className="text-slate-400">días háb.</span>
+            </div>
+          )}
+          {errorDias && <span className="text-xs font-semibold text-rose-400">{errorDias}</span>}
+        </div>
       </section>
 
       <section
@@ -195,7 +339,11 @@ export default function TableroTab({
           label="Vencidos"
           valor={conteo.vencido}
           tono="rojo"
-          detalle={conteo.vencido ? `hasta ${conteo.maxAtraso} días háb. de atraso` : 'ninguno atrasado'}
+          detalle={
+            conteo.vencido
+              ? `> ${diasVencimiento} d háb. · máx. +${conteo.maxAtraso} d`
+              : `sin pedidos > ${diasVencimiento} d háb.`
+          }
         />
         <KpiCard
           label="Vence hoy"
@@ -216,136 +364,170 @@ export default function TableroTab({
         )}
       </section>
 
-      <Card className="flex flex-col gap-3.5">
-        <CardTitle title="Carga por operario" hint="Pedidos activos asignados · en rojo, los vencidos" />
-        {carga.length === 0 ? (
-          <p className="text-sm text-slate-400 m-0">Sin encargados asignados.</p>
-        ) : (
-          <div className="grid gap-x-7 gap-y-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
-            {carga.map((c) => (
-              <div key={c.id} className="flex flex-col gap-1.5">
-                <div className="flex justify-between text-sm">
-                  <span className="font-semibold text-white">{c.nombre}</span>
-                  <span className="font-mono text-slate-300">
-                    {c.activos} <span className="text-rose-300">· {c.vencidos} venc.</span>
-                  </span>
-                </div>
-                <div className="h-2 rounded-full bg-slate-800 flex overflow-hidden">
-                  <div className="h-2 bg-rose-500" style={{ width: `${(c.vencidos / maxCarga) * 100}%` }} />
-                  <div className="h-2 bg-slate-500" style={{ width: `${((c.activos - c.vencidos) / maxCarga) * 100}%` }} />
-                </div>
+      <Card className="w-full min-w-0 flex flex-col gap-3.5">
+        <CardTitle
+          title="Pedidos nuevos vs enviados por día"
+          hint={movimiento ? `Días hábiles · ${fmtFecha(movimiento.desde)} al ${fmtFecha(movimiento.hasta)}` : 'Cargando…'}
+        >
+          <Segmentado
+            etiqueta="Período del gráfico"
+            valor={diasMovimiento}
+            onChange={onDiasMovimiento}
+            opciones={[
+              { valor: 7, texto: '7 d' },
+              { valor: 30, texto: '30 d' },
+              { valor: 90, texto: '90 d' },
+            ]}
+          />
+        </CardTitle>
+        {movimiento && (
+          <>
+            <div className="flex flex-wrap gap-6">
+              <div className="flex items-center gap-2.5">
+                <span className="w-3 h-3 rounded-[3px]" style={{ background: COLOR_NUEVOS }} />
+                <span className="text-[13px] text-slate-300">Nuevos</span>
+                <span className="font-mono font-bold">{movimiento.totales.nuevos}</span>
               </div>
-            ))}
-          </div>
+              <div className="flex items-center gap-2.5">
+                <span className="w-3 h-3 rounded-[3px]" style={{ background: COLOR_ENVIADOS }} />
+                <span className="text-[13px] text-slate-300">Enviados</span>
+                <span className="font-mono font-bold">{movimiento.totales.enviados}</span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span className="text-[13px] text-slate-300">Balance</span>
+                <span className={`font-mono font-bold ${balance > 0 ? 'text-orange-300' : 'text-green-300'}`}>
+                  {balance > 0 ? `+${balance}` : balance}
+                </span>
+                <span className="text-[13px] text-slate-400">
+                  {balance > 0 ? 'entran más de los que salen' : balance < 0 ? 'salen más de los que entran' : 'entran y salen igual'}
+                </span>
+              </div>
+            </div>
+            <MovimientoChart datos={movimiento} />
+          </>
         )}
       </Card>
 
-      <div className="flex flex-wrap gap-4 items-stretch">
-        <Card className="flex-[999_1_620px] min-w-0 flex flex-col gap-3.5">
-          <CardTitle
-            title="Pedidos nuevos vs enviados por día"
-            hint={movimiento ? `Días hábiles · ${fmtFecha(movimiento.desde)} al ${fmtFecha(movimiento.hasta)}` : 'Cargando…'}
-          >
-            <Segmentado
-              etiqueta="Período del gráfico"
-              valor={diasMovimiento}
-              onChange={onDiasMovimiento}
-              opciones={[
-                { valor: 7, texto: '7 d' },
-                { valor: 30, texto: '30 d' },
-                { valor: 90, texto: '90 d' },
-              ]}
-            />
-          </CardTitle>
-          {movimiento && (
-            <>
-              <div className="flex flex-wrap gap-6">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3 h-3 rounded-[3px]" style={{ background: COLOR_NUEVOS }} />
-                  <span className="text-[13px] text-slate-300">Nuevos</span>
-                  <span className="font-mono font-bold">{movimiento.totales.nuevos}</span>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <Card className="lg:col-span-5 min-w-0 flex flex-col gap-3.5">
+          <CardTitle title="Carga por operario" hint="Pedidos activos asignados · en rojo, los vencidos" />
+          {carga.length === 0 ? (
+            <p className="text-sm text-slate-400 m-0">Sin encargados asignados.</p>
+          ) : (
+            <div className="grid gap-x-6 gap-y-3 grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
+              {carga.map((c) => (
+                <div key={c.id} className="flex flex-col gap-1.5 min-w-0">
+                  <div className="flex items-baseline justify-between gap-2 text-sm">
+                    <span className="font-semibold text-white min-w-0 break-words">{c.nombre}</span>
+                    <span className="font-mono text-slate-300 shrink-0 whitespace-nowrap">
+                      {c.activos} <span className="text-rose-300">· {c.vencidos} venc.</span>
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-800 flex overflow-hidden">
+                    <div className="h-2 bg-rose-500" style={{ width: `${(c.vencidos / maxCarga) * 100}%` }} />
+                    <div className="h-2 bg-slate-500" style={{ width: `${((c.activos - c.vencidos) / maxCarga) * 100}%` }} />
+                  </div>
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3 h-3 rounded-[3px]" style={{ background: COLOR_ENVIADOS }} />
-                  <span className="text-[13px] text-slate-300">Enviados</span>
-                  <span className="font-mono font-bold">{movimiento.totales.enviados}</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[13px] text-slate-300">Balance</span>
-                  <span className={`font-mono font-bold ${balance > 0 ? 'text-orange-300' : 'text-green-300'}`}>
-                    {balance > 0 ? `+${balance}` : balance}
-                  </span>
-                  <span className="text-[13px] text-slate-400">
-                    {balance > 0 ? 'entran más de los que salen' : balance < 0 ? 'salen más de los que entran' : 'entran y salen igual'}
-                  </span>
-                </div>
-              </div>
-              <MovimientoChart datos={movimiento} />
-            </>
+              ))}
+            </div>
           )}
         </Card>
 
-        <Card className="flex-[1_1_320px] min-w-0 flex flex-col gap-3">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-lg font-bold text-white m-0">Últimas {TAREAS_EN_LISTA} tareas</h2>
-            <span className="text-[13px] text-slate-400">{enCurso.length} en curso</span>
+        <Card className="lg:col-span-7 min-w-0 flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-white m-0">Últimas {limiteTareas} tareas</h2>
+              <p className="text-[13px] text-slate-400 mt-1 mb-0">Todas las etapas · iniciadas y completadas</p>
+            </div>
+            {actividad && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />
+                  {countEnCurso} en curso
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  {countCompletadas} completadas
+                </span>
+              </div>
+            )}
           </div>
-          <div className="relative flex-1 min-h-[340px]">
+          <div className="relative flex-1 h-[420px] lg:h-auto lg:min-h-[380px]">
             <div className="absolute inset-0 overflow-y-auto pr-1 flex flex-col gap-2">
               {!actividad && <Cargando />}
-              {enCurso.map((t) => (
-                <div key={`c${t.id}`} className="flex items-center gap-3 px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-2xl">
-                  <Avatar nombre={t.usuario} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-white truncate">
-                        {t.usuario} · {t.etapa}
-                      </span>
-                      <span className="font-mono text-[13px] text-orange-300 shrink-0">{fmtMinutos(t.minutos_en_curso)}</span>
+              {actividad && tareasRecientes.length === 0 && (
+                <p className="text-sm text-slate-400 text-center py-8 m-0">Sin tareas registradas recientemente.</p>
+              )}
+              {tareasRecientes.map((t) => {
+                const esEnCurso = t.estado === 'en_progreso'
+                const duracion = esEnCurso ? (t.minutos_en_curso ?? t.minutos) : t.minutos
+                const momento = esEnCurso
+                  ? t.inicio
+                    ? `iniciada ${haceCuanto(t.inicio, ahora)}`
+                    : t.actividad_at
+                      ? `actualizada ${haceCuanto(t.actividad_at, ahora)}`
+                      : 'en curso'
+                  : t.fin
+                    ? `completada ${haceCuanto(t.fin, ahora)}`
+                    : t.actividad_at
+                      ? `completada ${haceCuanto(t.actividad_at, ahora)}`
+                      : 'completada'
+
+                return (
+                  <button
+                    key={`${t.estado}-${t.id}`}
+                    type="button"
+                    onClick={() => onOpenPedido(t.pedido_id)}
+                    className={`w-full text-left flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border transition-colors cursor-pointer ${
+                      esEnCurso
+                        ? 'bg-slate-950 border-orange-500/30 hover:border-orange-400/50 hover:bg-[#111B30]'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-[#111B30]'
+                    }`}
+                  >
+                    <Avatar nombre={t.usuario} apagado={!esEnCurso} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-semibold text-white">{t.usuario}</span>
+                          <span className="inline-block px-2 py-0.5 rounded-md text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700">
+                            {t.etapa}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                              esEnCurso
+                                ? 'bg-orange-500/15 text-orange-300 border-orange-500/30'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${esEnCurso ? 'bg-orange-400' : 'bg-emerald-400'}`} />
+                            {esEnCurso ? 'En curso' : 'Completada'}
+                          </span>
+                        </div>
+                        <span
+                          className={`font-mono text-[13px] shrink-0 whitespace-nowrap ${
+                            esEnCurso ? 'font-semibold text-orange-300' : 'text-slate-200'
+                          }`}
+                          title={
+                            esEnCurso
+                              ? 'Tiempo transcurrido desde el inicio'
+                              : t.inicio_real
+                                ? 'Desde que tocó Iniciar'
+                                : 'Desde que terminó la etapa anterior'
+                          }
+                        >
+                          {!esEnCurso && t.inicio_real === false ? '≈ ' : ''}
+                          {fmtMinutos(duracion)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-300 truncate mt-1">
+                        {t.pedido_codigo && <span className="font-mono text-slate-400 mr-1.5">{t.pedido_codigo}</span>}
+                        {t.cliente} · {textoProducto(t)}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{momento}</div>
                     </div>
-                    <div className="text-xs text-slate-400 truncate">
-                      {t.cliente} · {textoProducto(t)}
-                    </div>
-                    {t.ultima && <div className="text-[11px] text-slate-400">última tarea: {fmtMinutos(t.ultima.minutos)}</div>}
-                  </div>
-                </div>
-              ))}
-              {sinTarea.map((s) => (
-                <div key={`s${s.usuario_id}`} className="flex items-center gap-3 px-3 py-2.5 bg-slate-950 border border-dashed border-slate-700 rounded-2xl">
-                  <Avatar nombre={s.usuario} apagado />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold text-slate-300 truncate">{s.usuario} · sin tarea iniciada</div>
-                    <div className="text-xs text-slate-400 truncate">
-                      {s.ultima ? `última completada ${haceCuanto(s.ultima.fin, ahora)}` : 'sin tareas en los últimos 30 días'}
-                    </div>
-                    {s.ultima && <div className="text-[11px] text-slate-400">duró {fmtMinutos(s.ultima.minutos)}</div>}
-                  </div>
-                </div>
-              ))}
-              {completadas.length > 0 && <div className="text-xs font-bold uppercase tracking-[0.06em] text-slate-400 mt-1">Completadas</div>}
-              {completadas.map((t) => (
-                <div key={`f${t.id}`} className="flex items-center gap-3 px-3 py-2 border-b border-slate-800 last:border-b-0">
-                  <Avatar nombre={t.usuario} apagado />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[13px] font-semibold text-white truncate">
-                        {t.usuario} · {t.etapa}
-                      </span>
-                      <span
-                        className="font-mono text-[13px] text-slate-200 shrink-0"
-                        title={t.inicio_real ? 'Desde que tocó Iniciar' : 'Desde que terminó la etapa anterior'}
-                      >
-                        {t.inicio_real ? '' : '≈ '}
-                        {fmtMinutos(t.minutos)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400 truncate">
-                      {t.cliente} · {textoProducto(t)}
-                    </div>
-                    <div className="text-[11px] text-slate-400">terminó {haceCuanto(t.fin, ahora)}</div>
-                  </div>
-                </div>
-              ))}
+                  </button>
+                )
+              })}
             </div>
           </div>
         </Card>
@@ -376,6 +558,7 @@ export default function TableroTab({
                   key={p.id}
                   p={p}
                   conSaldos={conSaldos}
+                  diasVencimiento={diasVencimiento}
                   onOpenPedido={onOpenPedido}
                   isLoading={loadingPedidoId === p.id}
                 />
@@ -407,11 +590,13 @@ export default function TableroTab({
 function FilaPedido({
   p,
   conSaldos,
+  diasVencimiento,
   onOpenPedido,
   isLoading,
 }: {
   p: PedidoActivo
   conSaldos: boolean
+  diasVencimiento: number
   onOpenPedido: (pedidoId: number) => void
   isLoading: boolean
 }) {
@@ -478,8 +663,18 @@ function FilaPedido({
         <div className="font-mono font-bold text-white">{fmtFecha(p.fecha_estimada)}</div>
         <div className="text-xs text-slate-400">{p.dias_transcurridos} d transc.</div>
       </td>
-      <td className={td}>
+      <td
+        className={td}
+        title={
+          p.fecha_vencimiento
+            ? `Vence el ${fmtFecha(p.fecha_vencimiento)} (límite: ${diasVencimiento} días hábiles)`
+            : undefined
+        }
+      >
         <PlazoChip estado={p.plazo.estado} dias={p.plazo.dias} />
+        {p.fecha_vencimiento && (
+          <div className="text-[11px] text-slate-400 mt-1 whitespace-nowrap">vence {fmtFecha(p.fecha_vencimiento)}</div>
+        )}
       </td>
     </tr>
   )

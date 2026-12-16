@@ -3,6 +3,7 @@
 import React, { useState } from 'react'
 import { useFormContext, useWatch } from 'react-hook-form'
 import type { Product } from '@/lib/products'
+import { CANAL_MARKETING_LABELS } from '@/lib/pedidos'
 import { AtributosLineaResumen } from '@/components/PedidoAtributos/AtributosLineaResumen'
 import { OrderFormValues, getInitials, getLineSubtotal, getOrderTotal } from './Types'
 import { PRIORIDADES } from './PriorityField'
@@ -27,9 +28,9 @@ interface OrderSummaryProps {
 
 export const OrderSummary = ({ products, onEditLine, codigo }: OrderSummaryProps) => {
     const { control } = useFormContext<OrderFormValues>()
-    const [client, deliveryDate, priority, comment, lines, discount, payment, customTotal] = useWatch({
+    const [client, deliveryDate, priority, canalMarketing, comment, lines, discount, payment, customTotal] = useWatch({
         control,
-        name: ['client', 'deliveryDate', 'priority', 'comment', 'lines', 'discount', 'payment', 'customTotal'],
+        name: ['client', 'deliveryDate', 'priority', 'canalMarketing', 'comment', 'lines', 'discount', 'payment', 'customTotal'],
     })
 
     const [isDownloading, setIsDownloading] = useState(false)
@@ -126,6 +127,14 @@ export const OrderSummary = ({ products, onEditLine, codigo }: OrderSummaryProps
                     <p className={label}>Prioridad</p>
                     <p className="text-[14px] font-semibold">{priorityLabel}</p>
                 </div>
+                {canalMarketing && (
+                    <div>
+                        <p className={label}>Origen</p>
+                        <p className={`text-[14px] font-semibold ${canalMarketing === 'mercadolibre' ? 'text-yellow-300' : ''}`}>
+                            {CANAL_MARKETING_LABELS[canalMarketing]}
+                        </p>
+                    </div>
+                )}
                 {comment.trim() && (
                     <div className="sm:col-span-3">
                         <p className={label}>Descripción / Observaciones</p>

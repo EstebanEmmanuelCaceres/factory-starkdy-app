@@ -11,7 +11,8 @@ interface PedidoOrigenBadgeProps {
 const CANAL_STYLES: Record<CanalMarketing, string> = {
   ctwa: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
   organico: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  tiendanube_web: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  tiendanube: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  mercadolibre: 'bg-yellow-400/20 text-yellow-300 border-yellow-400/50',
   local: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   recomendacion: 'bg-pink-500/15 text-pink-300 border-pink-500/30',
   otro: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
@@ -22,15 +23,16 @@ export default function PedidoOrigenBadge({
   className = '',
   showSinDato = false,
 }: PedidoOrigenBadgeProps) {
-  const isTiendanube = pedido.origen === 'tiendanube'
   const canal = pedido.canal_marketing ?? null
+  const isTiendanube = pedido.origen === 'tiendanube' || canal === 'tiendanube'
+  const isMercadoLibre = pedido.origen === 'mercadolibre' || canal === 'mercadolibre'
   const campaniaNombre = pedido.meta_campania?.nombre ?? null
 
-  // Evitar duplicar "Tiendanube" + "Tiendanube Web" cuando ambos indican Tiendanube
-  const mostrarCanal = Boolean(canal) && !(isTiendanube && canal === 'tiendanube_web')
-  const mostrarSinDato = showSinDato && !canal && !isTiendanube
+  // Evitar duplicar badges cuando el canal coincide con Tiendanube o MercadoLibre
+  const mostrarCanal = Boolean(canal) && canal !== 'tiendanube' && canal !== 'mercadolibre'
+  const mostrarSinDato = showSinDato && !canal && !isTiendanube && !isMercadoLibre
 
-  if (!isTiendanube && !mostrarCanal && !campaniaNombre && !mostrarSinDato) {
+  if (!isTiendanube && !isMercadoLibre && !mostrarCanal && !campaniaNombre && !mostrarSinDato) {
     return null
   }
 
@@ -39,10 +41,20 @@ export default function PedidoOrigenBadge({
       {isTiendanube && (
         <span
           className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300"
-          title="Pedido importado desde Tiendanube"
+          title="Pedido de Tiendanube"
         >
           <span aria-hidden="true">☁️</span>
           <span>Tiendanube</span>
+        </span>
+      )}
+
+      {isMercadoLibre && (
+        <span
+          className="inline-flex items-center gap-1 rounded-md border border-yellow-400/50 bg-yellow-400/20 px-1.5 py-0.5 text-[10px] font-bold text-yellow-300"
+          title="Pedido de MercadoLibre"
+        >
+          <span aria-hidden="true">🤝</span>
+          <span>MercadoLibre</span>
         </span>
       )}
 

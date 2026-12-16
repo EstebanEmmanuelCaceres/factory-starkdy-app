@@ -21,6 +21,7 @@ class TableroProduccion
         private DiasHabiles $dias,
         private RegistroProduccion $registro,
         private TiemposProduccion $tiempos,
+        private ConfiguracionProduccion $configuracion,
     ) {
     }
 
@@ -29,7 +30,7 @@ class TableroProduccion
      *
      * @return list<array<string, mixed>>
      */
-    public function pedidosActivos(bool $conSaldos): array
+    public function pedidosActivos(bool $conSaldos, ?int $diasVencimiento = null): array
     {
         $estados = $this->registro->pedidosConEstadoActual(self::ESTADOS_ACTIVOS);
         $ids = array_keys($estados);
@@ -38,6 +39,7 @@ class TableroProduccion
         }
 
         $hoy = $this->dias->hoy();
+        $umbral = $diasVencimiento ?? $this->configuracion->diasVencimiento();
         $productos = $this->registro->productosDe($ids);
         $imagenes = $this->imagenesDe($ids, $productos);
         $tareas = $this->tareasDe($ids);
@@ -61,7 +63,9 @@ class TableroProduccion
             $lineas = $productos[$id] ?? [];
             $estimacion = $this->tiempos->estimar($lineas);
             $fechaEstimada = $this->dias->sumar($creado, $estimacion['dias']);
-            $plazo = $this->plazo($hoy, $fechaEstimada);
+            $fechaVencimiento = $this->dias->sumar($creado, $umbral);
+            $diasTranscurridos = $this->dias->entre($creado, $hoy);
+            $plazo = $this->plazoPorDias($diasTranscurridos, $umbral);
 
             $filas[] = [
                 'id' => $id,
@@ -84,7 +88,8 @@ class TableroProduccion
                 'saldo' => $conSaldos ? max(0, round((float) $pedido->precio - ($pagado[$id] ?? 0), 2)) : null,
                 'estimacion' => $estimacion,
                 'fecha_estimada' => $fechaEstimada->toDateString(),
-                'dias_transcurridos' => $this->dias->entre($creado, $hoy),
+                'fecha_vencimiento' => $fechaVencimiento->toDateString(),
+                'dias_transcurridos' => $diasTranscurridos,
                 'plazo' => $plazo,
             ];
         }
@@ -161,16 +166,26 @@ class TableroProduccion
     }
 
     /**
-     * Tareas en curso, operarios sin tarea iniciada y últimas tareas completadas.
+     * Tareas en curso, operarios sin tarea iniciada, últimas tareas completadas
+     * y feed unificado de tareas recientes (iniciadas/en curso y completadas, todos los tipos de etapa).
      *
-     * @return array{en_curso:list<array<string,mixed>>,sin_tarea:list<array<string,mixed>>,completadas:list<array<string,mixed>>}
+     * @return array{
+     *     en_curso:list<array<string,mixed>>,
+     *     sin_tarea:list<array<string,mixed>>,
+     *     completadas:list<array<string,mixed>>,
+     *     recientes:list<array<string,mixed>>,
+     *     resumen:array{en_curso:int,recientes_total:int,recientes_en_curso:int,recientes_completadas:int,limite:int}
+     * }
      */
     public function actividad(int $limite = 20): array
     {
         $ahora = CarbonImmutable::now();
         $columnas = [
-            're.id', 're.pedido_id', 're.user_id', 're.fecha_inicio', 're.fecha_fin', 'ep.producto_id',
-            'e.nombre AS etapa', 'p.nombre AS producto', 'u.name AS usuario',
+            're.id', 're.pedido_id', 're.user_id', 're.estado',
+            're.fecha_inicio', 're.fecha_fin', 're.updated_at',
+            'ep.producto_id', 'ep.etapa_id',
+            'e.nombre AS etapa', 'p.nombre AS producto', 'pe.codigo AS pedido_codigo',
+            'u.name AS usuario',
             'c.nombre_cliente', 'c.nombre_empresa',
         ];
         $base = fn() => DB::table('responsables_etapas AS re')
@@ -182,9 +197,25 @@ class TableroProduccion
             ->leftJoin('users AS u', 'u.id', '=', 're.user_id')
             ->whereNull('pe.deleted_at');
 
-        $enCurso = $base()->where('re.estado', 'en_progreso')->orderByDesc('re.fecha_inicio')->get($columnas);
-        $completadasFilas = $base()->where('re.estado', 'completado')->whereNotNull('re.fecha_fin')
-            ->orderByDesc('re.fecha_fin')->limit($limite)->get($columnas);
+        $enCurso = $base()
+            ->where('re.estado', 'en_progreso')
+            ->orderByRaw('COALESCE(re.fecha_inicio, re.updated_at) DESC')
+            ->orderByDesc('re.id')
+            ->get($columnas);
+
+        $completadasFilas = $base()
+            ->where('re.estado', 'completado')
+            ->orderByRaw('COALESCE(re.fecha_fin, re.updated_at) DESC')
+            ->orderByDesc('re.id')
+            ->limit($limite)
+            ->get($columnas);
+
+        $recientesFilas = $base()
+            ->whereIn('re.estado', ['en_progreso', 'completado'])
+            ->orderByRaw("CASE WHEN re.estado = 'completado' THEN COALESCE(re.fecha_fin, re.updated_at) ELSE COALESCE(re.fecha_inicio, re.updated_at) END DESC")
+            ->orderByDesc('re.id')
+            ->limit($limite)
+            ->get($columnas);
 
         // Última tarea completada de cada operario (para "última: X" y los que no tienen tarea en curso)
         $operarios = $this->operarios();
@@ -192,6 +223,7 @@ class TableroProduccion
             ->join('pedidos AS pe', 'pe.id', '=', 're.pedido_id')
             ->whereNull('pe.deleted_at')
             ->where('re.estado', 'completado')
+            ->whereNotNull('re.fecha_fin')
             ->where('re.fecha_fin', '>=', $ahora->subDays(30)->utc()->toDateTimeString())
             ->whereIn('re.user_id', array_keys($operarios) ?: [0])
             ->orderByDesc('re.fecha_fin')
@@ -203,26 +235,78 @@ class TableroProduccion
             ->all();
         $ultimas = $base()->whereIn('re.id', $ultimaIds ?: [0])->get($columnas)->keyBy('user_id');
 
-        $duraciones = collect($this->tiempos->duracionesDeTareas(
-            array_values(array_unique(array_merge($completadasFilas->pluck('id')->all(), $ultimaIds)))
-        ))->keyBy('id');
-        $cantidades = $this->cantidades($enCurso->concat($completadasFilas)->concat($ultimas->values()));
+        $idsConFechaFin = array_values(array_unique(array_merge(
+            $completadasFilas->filter(fn($f) => $f->fecha_fin !== null)->pluck('id')->map(fn($id) => (int) $id)->all(),
+            $recientesFilas->filter(fn($f) => $f->estado === 'completado' && $f->fecha_fin !== null)->pluck('id')->map(fn($id) => (int) $id)->all(),
+            $ultimaIds,
+        )));
+        $duraciones = collect($this->tiempos->duracionesDeTareas($idsConFechaFin))->keyBy('id');
+        $cantidades = $this->cantidades(
+            $enCurso->concat($completadasFilas)->concat($recientesFilas)->concat($ultimas->values())
+        );
 
-        $formatear = function ($fila) use ($duraciones, $cantidades) {
+        $minutosTranscurridos = function (?string $desde) use ($ahora): ?int {
+            if (!$desde) {
+                return null;
+            }
+
+            return max(0, (int) floor(($ahora->getTimestamp() - $this->dias->local($desde)->getTimestamp()) / 60));
+        };
+
+        $formatearCompletada = function ($fila) use ($duraciones, $cantidades) {
             $duracion = $duraciones->get((int) $fila->id);
+            $finRef = $fila->fecha_fin ?? $fila->updated_at;
+            $finIso = $finRef ? $this->dias->local($finRef)->toIso8601String() : null;
 
             return [
                 'id' => (int) $fila->id,
                 'pedido_id' => (int) $fila->pedido_id,
+                'pedido_codigo' => $fila->pedido_codigo,
                 'usuario_id' => $fila->user_id !== null ? (int) $fila->user_id : null,
                 'usuario' => $fila->usuario ?? 'Sin asignar',
+                'etapa_id' => (int) $fila->etapa_id,
                 'etapa' => $fila->etapa,
+                'estado' => 'completado',
                 'cliente' => RegistroProduccion::nombreCliente($fila->nombre_empresa, $fila->nombre_cliente, (int) $fila->pedido_id),
                 'producto' => $fila->producto,
                 'cantidad' => $cantidades[$fila->pedido_id . ':' . $fila->producto_id] ?? null,
-                'fin' => $fila->fecha_fin ? $this->dias->local($fila->fecha_fin)->toIso8601String() : null,
+                'inicio' => $fila->fecha_inicio ? $this->dias->local($fila->fecha_inicio)->toIso8601String() : null,
+                'fin' => $finIso,
+                'actividad_at' => $finIso,
                 'minutos' => $duracion ? (int) round($duracion['dias'] * 1440) : null,
                 'inicio_real' => $duracion['inicio_real'] ?? null,
+            ];
+        };
+
+        $formatearReciente = function ($fila) use ($duraciones, $cantidades, $minutosTranscurridos) {
+            $esCompletada = $fila->estado === 'completado';
+            $inicioRef = $fila->fecha_inicio ?? (!$esCompletada ? $fila->updated_at : null);
+            $finRef = $esCompletada ? ($fila->fecha_fin ?? $fila->updated_at) : null;
+            $inicioIso = $inicioRef ? $this->dias->local($inicioRef)->toIso8601String() : null;
+            $finIso = $finRef ? $this->dias->local($finRef)->toIso8601String() : null;
+            $duracion = $esCompletada ? $duraciones->get((int) $fila->id) : null;
+            $minutosEnCurso = $esCompletada ? null : $minutosTranscurridos($inicioRef);
+
+            return [
+                'id' => (int) $fila->id,
+                'pedido_id' => (int) $fila->pedido_id,
+                'pedido_codigo' => $fila->pedido_codigo,
+                'usuario_id' => $fila->user_id !== null ? (int) $fila->user_id : null,
+                'usuario' => $fila->usuario ?? 'Sin asignar',
+                'etapa_id' => (int) $fila->etapa_id,
+                'etapa' => $fila->etapa,
+                'estado' => $esCompletada ? 'completado' : 'en_progreso',
+                'cliente' => RegistroProduccion::nombreCliente($fila->nombre_empresa, $fila->nombre_cliente, (int) $fila->pedido_id),
+                'producto' => $fila->producto,
+                'cantidad' => $cantidades[$fila->pedido_id . ':' . $fila->producto_id] ?? null,
+                'inicio' => $inicioIso,
+                'fin' => $finIso,
+                'actividad_at' => $esCompletada ? $finIso : $inicioIso,
+                'minutos' => $esCompletada
+                    ? ($duracion ? (int) round($duracion['dias'] * 1440) : null)
+                    : $minutosEnCurso,
+                'minutos_en_curso' => $minutosEnCurso,
+                'inicio_real' => $esCompletada ? ($duracion['inicio_real'] ?? null) : ($fila->fecha_inicio !== null),
             ];
         };
 
@@ -231,20 +315,24 @@ class TableroProduccion
         foreach ($enCurso as $fila) {
             $ocupados[(int) $fila->user_id] = true;
             $ultima = $ultimas->get($fila->user_id);
+            $inicioRef = $fila->fecha_inicio ?? $fila->updated_at;
+            $inicioIso = $inicioRef ? $this->dias->local($inicioRef)->toIso8601String() : null;
             $listaEnCurso[] = [
                 'id' => (int) $fila->id,
                 'pedido_id' => (int) $fila->pedido_id,
+                'pedido_codigo' => $fila->pedido_codigo,
                 'usuario_id' => $fila->user_id !== null ? (int) $fila->user_id : null,
                 'usuario' => $fila->usuario ?? 'Sin asignar',
+                'etapa_id' => (int) $fila->etapa_id,
                 'etapa' => $fila->etapa,
+                'estado' => 'en_progreso',
                 'cliente' => RegistroProduccion::nombreCliente($fila->nombre_empresa, $fila->nombre_cliente, (int) $fila->pedido_id),
                 'producto' => $fila->producto,
                 'cantidad' => $cantidades[$fila->pedido_id . ':' . $fila->producto_id] ?? null,
-                'inicio' => $fila->fecha_inicio ? $this->dias->local($fila->fecha_inicio)->toIso8601String() : null,
-                'minutos_en_curso' => $fila->fecha_inicio
-                    ? max(0, (int) floor(($ahora->getTimestamp() - $this->dias->local($fila->fecha_inicio)->getTimestamp()) / 60))
-                    : null,
-                'ultima' => $ultima ? $formatear($ultima) : null,
+                'inicio' => $inicioIso,
+                'actividad_at' => $inicioIso,
+                'minutos_en_curso' => $minutosTranscurridos($inicioRef),
+                'ultima' => $ultima ? $formatearCompletada($ultima) : null,
             ];
         }
 
@@ -257,16 +345,55 @@ class TableroProduccion
             $sinTarea[] = [
                 'usuario_id' => $userId,
                 'usuario' => $nombre,
-                'ultima' => $ultima ? $formatear($ultima) : null,
+                'ultima' => $ultima ? $formatearCompletada($ultima) : null,
             ];
         }
         usort($sinTarea, fn($a, $b) => ($b['ultima']['fin'] ?? '') <=> ($a['ultima']['fin'] ?? ''));
 
+        $listaCompletadas = $completadasFilas->map($formatearCompletada)->values()->all();
+        $listaRecientes = $recientesFilas->map($formatearReciente)->values()->all();
+
+        $recientesEnCurso = count(array_filter($listaRecientes, fn($t) => $t['estado'] === 'en_progreso'));
+        $recientesCompletadas = count($listaRecientes) - $recientesEnCurso;
+
         return [
             'en_curso' => $listaEnCurso,
             'sin_tarea' => $sinTarea,
-            'completadas' => $completadasFilas->map($formatear)->values()->all(),
+            'completadas' => $listaCompletadas,
+            'recientes' => $listaRecientes,
+            'resumen' => [
+                'en_curso' => count($listaEnCurso),
+                'recientes_total' => count($listaRecientes),
+                'recientes_en_curso' => $recientesEnCurso,
+                'recientes_completadas' => $recientesCompletadas,
+                'limite' => $limite,
+            ],
         ];
+    }
+
+    /**
+     * Estado del plazo de un pedido según los días hábiles transcurridos y el umbral configurable.
+     * Se considera vencido únicamente cuando supera estrictamente el umbral (> $diasVencimiento).
+     * orden: 0 vencido, 1 vence hoy, 2 próximo (≤ 2 días hábiles), 3 en plazo.
+     * dias: días hábiles de atraso (negativo si vencido) o que faltan para alcanzar el umbral.
+     *
+     * @return array{estado:string,dias:int,orden:int}
+     */
+    public function plazoPorDias(int $diasTranscurridos, int $diasVencimiento): array
+    {
+        $diferencia = $diasVencimiento - $diasTranscurridos;
+
+        if ($diasTranscurridos > $diasVencimiento) {
+            return ['estado' => 'vencido', 'dias' => $diferencia, 'orden' => 0];
+        }
+        if ($diasTranscurridos === $diasVencimiento) {
+            return ['estado' => 'vence_hoy', 'dias' => 0, 'orden' => 1];
+        }
+        if ($diferencia <= self::DIAS_PROXIMO) {
+            return ['estado' => 'proximo', 'dias' => $diferencia, 'orden' => 2];
+        }
+
+        return ['estado' => 'en_plazo', 'dias' => $diferencia, 'orden' => 3];
     }
 
     /**
