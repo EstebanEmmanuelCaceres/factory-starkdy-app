@@ -88,6 +88,8 @@ class Pedido extends Model
         'tipo_pago',
         'origen',
         'tiendanube_order_id',
+        'mercadolibre_order_id',
+        'mercadolibre_pack_id',
         'tipo',
         'pedido_origen_id',
         'motivo_reposicion',

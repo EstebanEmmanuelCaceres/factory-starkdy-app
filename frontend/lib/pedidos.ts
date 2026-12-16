@@ -140,6 +140,8 @@ export interface Pedido {
   // Origen del pedido: 'manual', 'tiendanube' o 'mercadolibre'
   origen?: string
   tiendanube_order_id?: string | null
+  mercadolibre_order_id?: string | null
+  mercadolibre_pack_id?: string | null
   // Atribución de marketing (Meta Ads / WhatsApp / manual)
   canal_marketing?: CanalMarketing | null
   meta_campania_id?: string | null

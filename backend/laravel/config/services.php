@@ -46,6 +46,17 @@ return [
         'user_id' => env('TIENDANUBE_USER_ID'),
     ],
 
+    'mercadolibre' => [
+        'app_id' => env('MERCADOLIBRE_APP_ID'),
+        'client_secret' => env('MERCADOLIBRE_CLIENT_SECRET'),
+        'redirect_uri' => env('MERCADOLIBRE_REDIRECT_URI'),
+        'frontend_url' => env('MERCADOLIBRE_FRONTEND_URL'),
+        'webhook_secret' => env('MERCADOLIBRE_WEBHOOK_SECRET'),
+        // Usuario (vendedor) al que se asignan los pedidos importados; si está vacío se usa el vendedor ID 14 y si no existe, el primer admin
+        'user_id' => env('MERCADOLIBRE_USER_ID'),
+        'site_id' => env('MERCADOLIBRE_SITE_ID', 'MLA'),
+    ],
+
     'meta' => [
         'graph_version' => env('META_GRAPH_VERSION', 'v26.0'),
         'app_secret' => env('META_APP_SECRET'),

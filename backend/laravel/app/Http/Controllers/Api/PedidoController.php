@@ -228,7 +228,9 @@ class PedidoController extends Controller
                 $data['atribucion_tipo'] = 'manual';
                 $data['lead_atribucion_id'] = null;
             }
-            if (!$tieneOrigen && $existente !== null && $existente->tiendanube_order_id === null
+            if (!$tieneOrigen && $existente !== null
+                && $existente->tiendanube_order_id === null
+                && $existente->mercadolibre_order_id === null
                 && in_array($existente->origen, [Pedido::ORIGEN_TIENDANUBE, Pedido::ORIGEN_MERCADOLIBRE], true)
             ) {
                 $data['origen'] = Pedido::ORIGEN_MANUAL;
@@ -265,7 +267,7 @@ class PedidoController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'pedido_origen_id', 'motivo_reposicion', 'lead_atribucion_id', 'atribucion_tipo', 'canal_marketing', 'meta_campania_id', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'mercadolibre_order_id', 'mercadolibre_pack_id', 'pedido_origen_id', 'motivo_reposicion', 'lead_atribucion_id', 'atribucion_tipo', 'canal_marketing', 'meta_campania_id', 'created_at', 'updated_at')
             ->withExists(['remito', 'guia']) // remito_exists y guia_exists: los botones dicen Generar o Cargar, o Descargar, según esto
             ->with([
                 'pedidoOrigen:id,codigo',
@@ -735,6 +737,7 @@ class PedidoController extends Controller
             $fill['origen'] = Pedido::ORIGEN_MERCADOLIBRE;
             $fill['prioridad'] = 'alta';
         } elseif ($pedido->tiendanube_order_id === null
+            && $pedido->mercadolibre_order_id === null
             && in_array($pedido->origen, [Pedido::ORIGEN_TIENDANUBE, Pedido::ORIGEN_MERCADOLIBRE], true)
         ) {
             $fill['origen'] = Pedido::ORIGEN_MANUAL;
@@ -1341,7 +1344,7 @@ class PedidoController extends Controller
             ], 403);
         }
 
-        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'canal_marketing', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
+        $query = Pedido::select('id', 'cliente_id', 'user_id', 'codigo', 'prioridad', 'fecha_entrega', 'precio', 'comentario', 'tipo_pago', 'tipo', 'origen', 'tiendanube_order_id', 'mercadolibre_order_id', 'mercadolibre_pack_id', 'canal_marketing', 'pedido_origen_id', 'motivo_reposicion', 'created_at', 'updated_at')
             ->withExists('remito') // remito_exists: el botón dice "Generar" o "Descargar" según esto
             ->with([
                 'pedidoOrigen:id,codigo',

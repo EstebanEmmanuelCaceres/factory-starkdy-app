@@ -683,6 +683,15 @@ export default function DespachoPage() {
                                     <span>Tiendanube</span>
                                   </span>
                                 )}
+                                {isMercadoLibrePedido(pedido) && (
+                                  <span
+                                    className="inline-flex items-center gap-1 bg-yellow-400/20 border border-yellow-400/50 text-yellow-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full"
+                                    title="Pedido de MercadoLibre"
+                                  >
+                                    <span aria-hidden="true">🤝</span>
+                                    <span>MercadoLibre</span>
+                                  </span>
+                                )}
                               </div>
                               <span className="block font-bold text-white text-sm leading-snug mt-0.5">
                                 {cli?.nombre_cliente || cli?.nombre_empresa || 'Sin nombre'}

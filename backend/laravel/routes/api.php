@@ -16,11 +16,13 @@ use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\MetricaController;
 use App\Http\Controllers\Api\UnidadesVendidasController;
 use App\Http\Controllers\Api\Admin\CobroController;
+use App\Http\Controllers\Api\Admin\MercadoLibreOAuthController;
 use App\Http\Controllers\Api\Admin\TiendanubeCommandController;
 use App\Http\Controllers\Api\ProductoImagenController;
 use App\Http\Controllers\Api\PedidoImagenController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\CategoriaController;
+use App\Http\Controllers\Api\MercadoLibreWebhookController;
 use App\Http\Controllers\Api\TiendanubeWebhookController;
 use App\Http\Controllers\Api\WhatsappWebhookController;
 use App\Http\Controllers\Api\WhatsappNumeroController;
@@ -42,6 +44,10 @@ Route::prefix('auth')->group(function () {
 
 // ── Webhook de Tiendanube (público: se autentica con la firma HMAC del body) ──
 Route::post('/webhooks/tiendanube', TiendanubeWebhookController::class)->name('api.webhooks.tiendanube');
+
+// ── Mercado Libre (webhook público y callback OAuth) ────────────────
+Route::post('/webhooks/mercadolibre', MercadoLibreWebhookController::class)->name('api.webhooks.mercadolibre');
+Route::get('/mercadolibre/oauth/callback', [MercadoLibreOAuthController::class, 'callback'])->name('api.mercadolibre.oauth.callback');
 
 // ── Webhook de WhatsApp Cloud API (público: verificación por token y firma HMAC) ──
 Route::get('/webhooks/whatsapp', [WhatsappWebhookController::class, 'verify'])->name('api.webhooks.whatsapp.verify');
@@ -77,9 +83,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('cobros/{cobro}', [CobroController::class, 'update']);
         Route::patch('cobros/{cobro}/cancelar', [CobroController::class, 'cancel']);
 
-        // Comandos de integración Tiendanube (solo admin)
+        // Comandos de integración Tiendanube / Mercado Libre (solo admin)
         Route::get('comandos', [TiendanubeCommandController::class, 'index']);
         Route::post('comandos/ejecutar', [TiendanubeCommandController::class, 'ejecutar']);
+
+        // Integración OAuth Mercado Libre (solo admin)
+        Route::get('mercadolibre/estado', [MercadoLibreOAuthController::class, 'estado']);
+        Route::get('mercadolibre/auth-url', [MercadoLibreOAuthController::class, 'authUrl']);
+        Route::delete('mercadolibre/desconectar', [MercadoLibreOAuthController::class, 'desconectar']);
     });
 
     // ── Módulos de fábrica ──────────────────────────────

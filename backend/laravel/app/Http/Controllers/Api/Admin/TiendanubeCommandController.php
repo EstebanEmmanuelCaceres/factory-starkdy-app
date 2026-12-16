@@ -11,17 +11,20 @@ use Illuminate\Validation\Rule;
 use Throwable;
 
 /**
- * Permite a administradores consultar el estado de la integración y ejecutar
- * los comandos Artisan de Tiendanube desde el panel web (lista blanca estricta).
+ * Permite a administradores consultar el estado de las integraciones y ejecutar
+ * comandos Artisan de Tiendanube y Mercado Libre desde el panel web (lista blanca estricta).
  */
 class TiendanubeCommandController extends Controller
 {
     private const COMANDOS_PERMITIDOS = [
-        'tiendanube:sincronizar-productos',
-        'tiendanube:sincronizar',
-        'tiendanube:importar',
-        'tiendanube:webhooks',
-        'tiendanube:importar-csv',
+        'tiendanube:sincronizar-productos' => 'tiendanube',
+        'tiendanube:sincronizar' => 'tiendanube',
+        'tiendanube:importar' => 'tiendanube',
+        'tiendanube:webhooks' => 'tiendanube',
+        'tiendanube:importar-csv' => 'tiendanube',
+        'mercadolibre:sincronizar' => 'mercadolibre',
+        'mercadolibre:importar' => 'mercadolibre',
+        'mercadolibre:renovar-token' => 'mercadolibre',
     ];
 
     public function index(): JsonResponse
@@ -38,25 +41,49 @@ class TiendanubeCommandController extends Controller
             'scheduler' => [
                 [
                     'comando' => 'tiendanube:sincronizar',
+                    'plataforma' => 'tiendanube',
                     'frecuencia' => 'Cada 30 minutos',
                     'descripcion' => 'Importa ventas pagadas y cancelaciones de las últimas 24 h.',
                 ],
                 [
                     'comando' => 'tiendanube:sincronizar-productos',
+                    'plataforma' => 'tiendanube',
                     'frecuencia' => 'Todos los días a las 12:00 (Argentina)',
                     'descripcion' => 'Sincroniza el catálogo visible de productos y variantes.',
                 ],
             ],
+            'scheduler_mercadolibre' => [
+                [
+                    'comando' => 'mercadolibre:sincronizar',
+                    'plataforma' => 'mercadolibre',
+                    'frecuencia' => 'Cada 30 minutos',
+                    'descripcion' => 'Importa ventas pagadas y cancelaciones de Mercado Libre de las últimas 24 h.',
+                ],
+                [
+                    'comando' => 'mercadolibre:renovar-token',
+                    'plataforma' => 'mercadolibre',
+                    'frecuencia' => 'Cada 4 horas',
+                    'descripcion' => 'Renueva preventivamente el token OAuth de Mercado Libre.',
+                ],
+            ],
+            'comandos' => collect(self::COMANDOS_PERMITIDOS)
+                ->map(fn (string $plataforma, string $comando) => [
+                    'comando' => $comando,
+                    'plataforma' => $plataforma,
+                ])
+                ->values()
+                ->all(),
         ]);
     }
 
     public function ejecutar(Request $request): JsonResponse
     {
         $request->validate([
-            'comando' => ['required', 'string', Rule::in(self::COMANDOS_PERMITIDOS)],
+            'comando' => ['required', 'string', Rule::in(array_keys(self::COMANDOS_PERMITIDOS))],
         ]);
 
         $comando = (string) $request->input('comando');
+        $plataforma = self::COMANDOS_PERMITIDOS[$comando];
         $argumentos = $this->validarYConstruirArgumentos($request, $comando);
 
         if (function_exists('set_time_limit')) {
@@ -73,6 +100,7 @@ class TiendanubeCommandController extends Controller
             return response()->json([
                 'ok' => $exitCode === 0,
                 'comando' => $comando,
+                'plataforma' => $plataforma,
                 'exit_code' => $exitCode,
                 'output' => $output !== '' ? $output : ($exitCode === 0 ? 'Comando ejecutado correctamente.' : 'El comando finalizó con errores.'),
                 'duracion_ms' => $duracionMs,
@@ -93,6 +121,7 @@ class TiendanubeCommandController extends Controller
             return response()->json([
                 'ok' => false,
                 'comando' => $comando,
+                'plataforma' => $plataforma,
                 'exit_code' => 1,
                 'output' => $salida,
                 'message' => $e->getMessage(),
@@ -114,6 +143,9 @@ class TiendanubeCommandController extends Controller
             'tiendanube:importar' => $this->argsImportarOrden($request),
             'tiendanube:webhooks' => $this->argsWebhooks($request),
             'tiendanube:importar-csv' => $this->argsImportarCsv($request),
+            'mercadolibre:sincronizar' => $this->argsMercadoLibreSincronizar($request),
+            'mercadolibre:importar' => $this->argsMercadoLibreImportar($request),
+            'mercadolibre:renovar-token' => [],
         };
     }
 
@@ -202,6 +234,35 @@ class TiendanubeCommandController extends Controller
             'archivo' => $archivo->getRealPath(),
             '--incluir-ocultos' => $request->boolean('incluir_ocultos'),
             '--reemplazar' => $request->boolean('reemplazar'),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function argsMercadoLibreSincronizar(Request $request): array
+    {
+        $data = $request->validate([
+            'horas' => ['nullable', 'integer', 'min:1', 'max:8760'],
+            'por_pagina' => ['nullable', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        return [
+            '--horas' => $data['horas'] ?? 24,
+            '--por-pagina' => $data['por_pagina'] ?? 50,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function argsMercadoLibreImportar(Request $request): array
+    {
+        $data = $request->validate([
+            'orden' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/'],
+        ], [
+            'orden.required' => 'Indicá el ID de la orden de Mercado Libre.',
+            'orden.regex' => 'El ID de orden solo puede contener letras, números, guiones y guiones bajos.',
+        ]);
+
+        return [
+            'orden' => $data['orden'],
         ];
     }
 }

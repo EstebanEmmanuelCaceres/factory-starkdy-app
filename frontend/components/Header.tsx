@@ -14,7 +14,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/dashboard/tareas': { title: 'Mis Tareas', subtitle: 'Tareas operativas de producción' },
   '/dashboard/produccion': { title: 'Producción', subtitle: 'Tablero en vivo, tiempos e historial de producción' },
   '/dashboard/campanias': { title: 'Campañas', subtitle: 'Rendimiento de campañas de Meta y números de WhatsApp' },
-  '/dashboard/comandos': { title: 'Comandos Tiendanube', subtitle: 'Sincronización manual, webhooks e importación de catálogo' },
+  '/dashboard/comandos': { title: 'Comandos e Integraciones', subtitle: 'Tiendanube y Mercado Libre: sincronización, OAuth, webhooks y catálogo' },
 }
 
 interface HeaderProps {
