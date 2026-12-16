@@ -15,15 +15,14 @@ import {
   cambiarEstadoPedidos,
   type Pedido,
 } from '@/lib/pedidos'
-import { downloadDespachoClientesCsv } from '@/lib/despachoCsv'
+import { downloadDespachoClientesCsv, isPedidoMercadoLibre } from '@/lib/despachoCsv'
 import { descargarRemitosLote } from '@/lib/entities/remitos'
 
 const DESPACHO_CLIENT_MODAL_ID = 'despacho-cliente-envio'
 
 const isTiendanubePedido = (pedido: Pedido) =>
   pedido.origen === 'tiendanube' || pedido.canal_marketing === 'tiendanube'
-const isMercadoLibrePedido = (pedido: Pedido) =>
-  pedido.origen === 'mercadolibre' || pedido.canal_marketing === 'mercadolibre'
+const isMercadoLibrePedido = (pedido: Pedido) => isPedidoMercadoLibre(pedido)
 
 // Portada del pedido: imagen principal, o la primera del pedido, o la de sus productos
 const getPedidoCoverUrl = (pedido: Pedido) =>
@@ -201,6 +200,16 @@ export default function DespachoPage() {
     [pedidos, seleccionados]
   )
 
+  const pedidosFiltradosExportables = useMemo(
+    () => pedidosFiltrados.filter((p) => !isMercadoLibrePedido(p)),
+    [pedidosFiltrados]
+  )
+
+  const pedidosSeleccionadosExportables = useMemo(
+    () => pedidosSeleccionados.filter((p) => !isMercadoLibrePedido(p)),
+    [pedidosSeleccionados]
+  )
+
   const cantidadTiendanube = useMemo(
     () => pedidos.filter(isTiendanubePedido).length,
     [pedidos]
@@ -214,14 +223,26 @@ export default function DespachoPage() {
   const handleExportCsv = (lista: Pedido[]) => {
     if (!canManageDespacho || lista.length === 0) return
 
+    const exportables = lista.filter((p) => !isMercadoLibrePedido(p))
+    const omitidosMl = lista.length - exportables.length
+
+    if (exportables.length === 0) {
+      setError('Los pedidos de MercadoLibre están excluidos de la generación del CSV de Andreani.')
+      return
+    }
+
     setError('')
-    downloadDespachoClientesCsv(lista, {
+    downloadDespachoClientesCsv(exportables, {
       paqueteGuardado: paqueteGuardado.trim() || 'caja 30',
       pesoGramos,
       valorDeclarado,
     })
+    const sufijoOmitidos =
+      omitidosMl > 0
+        ? ` (se ${omitidosMl === 1 ? 'omitió 1 pedido' : `omitieron ${omitidosMl} pedidos`} de MercadoLibre)`
+        : ''
     showNotification(
-      `CSV generado correctamente con ${lista.length} ${lista.length === 1 ? 'pedido' : 'pedidos'}`
+      `CSV generado correctamente con ${exportables.length} ${exportables.length === 1 ? 'pedido' : 'pedidos'}${sufijoOmitidos}`
     )
   }
 
@@ -340,16 +361,18 @@ export default function DespachoPage() {
                 }
                 disabled={
                   loading ||
-                  (pedidosSeleccionados.length === 0 && pedidosFiltrados.length === 0)
+                  (pedidosSeleccionados.length > 0
+                    ? pedidosSeleccionadosExportables.length === 0
+                    : pedidosFiltradosExportables.length === 0)
                 }
                 className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-lg shadow-emerald-950/40 transition cursor-pointer disabled:cursor-not-allowed"
-                title="Descargar archivo CSV para Andreani"
+                title="Descargar archivo CSV para Andreani (excluye pedidos de MercadoLibre)"
               >
                 <span>📥</span>
                 <span>
                   {pedidosSeleccionados.length > 0
-                    ? `Descargar CSV (${pedidosSeleccionados.length} seleccionados)`
-                    : `Descargar CSV (${pedidosFiltrados.length})`}
+                    ? `Descargar CSV (${pedidosSeleccionadosExportables.length} seleccionados)`
+                    : `Descargar CSV (${pedidosFiltradosExportables.length})`}
                 </span>
               </button>
             )}
@@ -545,12 +568,12 @@ export default function DespachoPage() {
               <button
                 type="button"
                 onClick={() => handleExportCsv(pedidosSeleccionados)}
-                disabled={pedidosSeleccionados.length === 0}
+                disabled={pedidosSeleccionadosExportables.length === 0}
                 className="h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 px-4 text-xs font-bold text-white shadow transition flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-                title="Generar CSV para Andreani"
+                title="Generar CSV para Andreani (excluye pedidos de MercadoLibre)"
               >
                 <span>📥</span>
-                <span>Generar CSV ({pedidosSeleccionados.length})</span>
+                <span>Generar CSV ({pedidosSeleccionadosExportables.length})</span>
               </button>
 
               <button
