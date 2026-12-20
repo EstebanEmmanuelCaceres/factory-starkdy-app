@@ -7,6 +7,8 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_API_URL:
       process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api',
+    // ID de la app en Tiendanube: lo usa Nexo cuando el ERP se abre dentro del admin
+    NEXT_PUBLIC_TIENDANUBE_APP_ID: process.env.NEXT_PUBLIC_TIENDANUBE_APP_ID || '',
   },
   async rewrites() {
     const backendUrl = process.env.INTERNAL_BACKEND_URL || 'http://backend:80'
