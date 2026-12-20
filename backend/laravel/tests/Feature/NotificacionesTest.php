@@ -1,0 +1,304 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Cliente;
+use App\Models\Notificacion;
+use App\Models\NotificacionUsuario;
+use App\Models\Pedido;
+use App\Models\Producto;
+use App\Models\Role;
+use App\Models\User;
+use App\Services\TiendanubeOrderImporter;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class NotificacionesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $adminA;
+    private User $adminB;
+    private User $vendedor;
+    private Cliente $cliente;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $rolAdmin = Role::firstOrCreate(['slug' => 'admin'], ['name' => 'Admin']);
+        $rolVendedor = Role::firstOrCreate(['slug' => 'vendedor'], ['name' => 'Vendedor']);
+
+        $this->adminA = User::create([
+            'name' => 'Admin A',
+            'email' => 'admina@test.com',
+            'password' => bcrypt('password'),
+            'role_id' => $rolAdmin->id,
+        ]);
+        $this->adminB = User::create([
+            'name' => 'Admin B',
+            'email' => 'adminb@test.com',
+            'password' => bcrypt('password'),
+            'role_id' => $rolAdmin->id,
+        ]);
+        $this->vendedor = User::create([
+            'name' => 'Bruno Vendedor',
+            'email' => 'vendedor@test.com',
+            'password' => bcrypt('password'),
+            'role_id' => $rolVendedor->id,
+        ]);
+
+        $this->cliente = Cliente::create([
+            'nombre_cliente' => 'Juan Perez',
+            'nombre_empresa' => 'Acme SRL',
+            'telefono' => '1122334455',
+        ]);
+    }
+
+    public function test_vendedor_crea_pedido_con_pago_inicial_solo_notifica_pedido_a_todos_los_admins(): void
+    {
+        $this->actingAs($this->vendedor)
+            ->postJson('/api/pedidos', [
+                'cliente_id' => $this->cliente->id,
+                'codigo' => 'PD-NOTIF-1',
+                'prioridad' => 'normal',
+                'fecha_entrega' => now()->addDays(10)->toDateString(),
+                'precio' => 150000,
+                'monto_pago_inicial' => 50000,
+                'medio_pago_inicial' => 'transferencia',
+            ])
+            ->assertCreated();
+
+        // Solo 1 evento (pedido_creado), NO cobro_registrado por el pago inicial
+        $this->assertSame(1, Notificacion::count());
+        $notif = Notificacion::first();
+        $this->assertSame(Notificacion::TIPO_PEDIDO_CREADO, $notif->tipo);
+        $this->assertSame($this->vendedor->id, $notif->actor_id);
+
+        // Ambos admins la reciben; el vendedor no
+        $this->actingAs($this->adminA)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 1);
+
+        $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 1);
+
+        $this->actingAs($this->vendedor)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 0);
+    }
+
+    public function test_admin_crea_pedido_o_cobro_no_se_auto_notifica_pero_los_demas_admins_si_reciben(): void
+    {
+        // Admin A crea pedido
+        $pedidoResp = $this->actingAs($this->adminA)
+            ->postJson('/api/pedidos', [
+                'cliente_id' => $this->cliente->id,
+                'codigo' => 'PD-NOTIF-2',
+                'prioridad' => 'normal',
+                'fecha_entrega' => now()->addDays(10)->toDateString(),
+                'precio' => 200000,
+            ])
+            ->assertCreated();
+
+        $pedidoId = $pedidoResp->json('data.id');
+
+        // Admin A crea cobro desde el módulo Admin Cobros
+        $this->actingAs($this->adminA)
+            ->postJson('/api/admin/cobros', [
+                'pedido_id' => $pedidoId,
+                'monto' => 80000,
+                'medio_pago' => 'transferencia',
+                'tipo_cobro' => 'parcial',
+            ])
+            ->assertCreated();
+
+        // Admin A NO recibe ninguna de sus 2 acciones
+        $this->actingAs($this->adminA)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 0);
+
+        // Admin B SÍ recibe ambas (cobro y pedido)
+        $respB = $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones')
+            ->assertOk()
+            ->assertJsonPath('meta.no_leidas', 2);
+
+        $tipos = collect($respB->json('data'))->pluck('tipo')->all();
+        $this->assertContains(Notificacion::TIPO_PEDIDO_CREADO, $tipos);
+        $this->assertContains(Notificacion::TIPO_COBRO_REGISTRADO, $tipos);
+    }
+
+    public function test_vendedor_carga_cobro_posterior_notifica_a_todos_los_admins(): void
+    {
+        $pedido = Pedido::create([
+            'cliente_id' => $this->cliente->id,
+            'user_id' => $this->vendedor->id,
+            'codigo' => 'PD-NOTIF-3',
+            'prioridad' => 'normal',
+            'precio' => 100000,
+            'estado' => 'en_progreso',
+        ]);
+
+        $this->actingAs($this->vendedor)
+            ->postJson("/api/pedidos/{$pedido->id}/pagos", [
+                'monto' => 40000,
+                'medio_pago' => 'efectivo',
+                'tipo_cobro' => 'parcial',
+            ])
+            ->assertCreated();
+
+        $this->assertSame(1, Notificacion::where('tipo', Notificacion::TIPO_COBRO_REGISTRADO)->count());
+
+        $this->actingAs($this->adminA)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 1);
+
+        $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 1);
+    }
+
+    public function test_tiendanube_notifica_a_todos_los_admins_sin_duplicar_en_reintentos(): void
+    {
+        /** @var TiendanubeOrderImporter $importer */
+        $importer = app(TiendanubeOrderImporter::class);
+
+        // 1. Orden nueva ya pagada desde Tiendanube -> solo 1 notificación (pedido_creado) para TODOS los admins
+        $importer->importar([
+            'id' => 99001,
+            'number' => 1001,
+            'total' => '95000.00',
+            'currency' => 'ARS',
+            'payment_status' => 'paid',
+            'gateway_name' => 'Mercado Pago',
+            'contact_name' => 'Cliente TN',
+            'contact_email' => 'tn1@test.com',
+            'products' => [],
+        ]);
+
+        $this->assertSame(1, Notificacion::count());
+        $this->assertSame(Notificacion::TIPO_PEDIDO_CREADO, Notificacion::first()->tipo);
+        $this->assertNull(Notificacion::first()->actor_id);
+        $this->assertSame(2, NotificacionUsuario::count()); // adminA y adminB
+
+        // 2. Orden que entra impaga y después se paga -> primero pedido_creado, luego cobro_registrado
+        $ordenImpaga = [
+            'id' => 99002,
+            'number' => 1002,
+            'total' => '120000.00',
+            'currency' => 'ARS',
+            'payment_status' => 'pending',
+            'contact_name' => 'Cliente TN 2',
+            'contact_email' => 'tn2@test.com',
+            'products' => [],
+        ];
+        $importer->importar($ordenImpaga);
+        $this->assertSame(2, Notificacion::count());
+
+        // Llega el pago
+        $ordenPagada = array_merge($ordenImpaga, ['payment_status' => 'paid', 'gateway_name' => 'Transferencia']);
+        $importer->importar($ordenPagada);
+        $this->assertSame(3, Notificacion::count());
+        $this->assertSame(1, Notificacion::where('tipo', Notificacion::TIPO_COBRO_REGISTRADO)->count());
+
+        // Reintento duplicado del webhook paid -> NO genera otra notificación
+        $importer->importar($ordenPagada);
+        $this->assertSame(3, Notificacion::count());
+
+        // Ambos admins tienen 3 no leídas
+        $this->actingAs($this->adminA)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertJsonPath('data.no_leidas', 3);
+        $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertJsonPath('data.no_leidas', 3);
+    }
+
+    public function test_reposicion_no_genera_notificaciones(): void
+    {
+        $producto = Producto::create([
+            'nombre' => 'Remera',
+            'precio' => 10000,
+        ]);
+
+        $pedido = Pedido::create([
+            'cliente_id' => $this->cliente->id,
+            'user_id' => $this->vendedor->id,
+            'codigo' => 'PD-ORIG-1',
+            'prioridad' => 'normal',
+            'precio' => 10000,
+            'estado' => 'enviado',
+        ]);
+        $linea = $pedido->lineas()->create([
+            'producto_id' => $producto->id,
+            'cantidad' => 1,
+            'atributos' => [],
+        ]);
+
+        $this->actingAs($this->adminA)
+            ->postJson("/api/pedidos/{$pedido->id}/reposicion", [
+                'motivo' => 'falla_produccion',
+                'lineas' => [
+                    ['linea_id' => $linea->id, 'cantidad' => 1],
+                ],
+            ])
+            ->assertCreated();
+
+        $this->assertSame(0, Notificacion::count());
+    }
+
+    public function test_marcar_una_y_todas_como_leidas_con_aislamiento_por_usuario(): void
+    {
+        // Crear 2 pedidos por vendedor -> 2 notificaciones para adminA y 2 para adminB
+        foreach (['PD-L1', 'PD-L2'] as $codigo) {
+            $this->actingAs($this->vendedor)
+                ->postJson('/api/pedidos', [
+                    'cliente_id' => $this->cliente->id,
+                    'codigo' => $codigo,
+                    'prioridad' => 'normal',
+                    'fecha_entrega' => now()->addDays(5)->toDateString(),
+                    'precio' => 50000,
+                ])
+                ->assertCreated();
+        }
+
+        $listaA = $this->actingAs($this->adminA)
+            ->getJson('/api/notificaciones?solo_no_leidas=1')
+            ->assertOk()
+            ->assertJsonPath('meta.no_leidas', 2)
+            ->json('data');
+
+        $entregaDeAdminA = $listaA[0]['id'];
+
+        // Admin B NO puede marcar la entrega de Admin A -> 404
+        $this->actingAs($this->adminB)
+            ->patchJson("/api/notificaciones/{$entregaDeAdminA}/leer")
+            ->assertNotFound();
+
+        // Admin A marca 1 como leída -> le queda 1, Admin B sigue con 2
+        $this->actingAs($this->adminA)
+            ->patchJson("/api/notificaciones/{$entregaDeAdminA}/leer")
+            ->assertOk()
+            ->assertJsonPath('data.leida', true)
+            ->assertJsonPath('meta.no_leidas', 1);
+
+        $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertJsonPath('data.no_leidas', 2);
+
+        // Admin A marca todas como leídas -> queda en 0
+        $this->actingAs($this->adminA)
+            ->patchJson('/api/notificaciones/leer-todas')
+            ->assertOk()
+            ->assertJsonPath('data.actualizadas', 1)
+            ->assertJsonPath('data.no_leidas', 0);
+    }
+}

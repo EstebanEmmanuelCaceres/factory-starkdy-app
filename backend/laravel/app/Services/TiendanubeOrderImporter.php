@@ -22,8 +22,10 @@ class TiendanubeOrderImporter
     public const ORIGEN = 'tiendanube';
     private const DEFAULT_VENDEDOR_ID = 14;
 
-    public function __construct(private readonly PedidoLineasService $lineasService)
-    {
+    public function __construct(
+        private readonly PedidoLineasService $lineasService,
+        private readonly NotificacionService $notificaciones,
+    ) {
     }
 
     /**
@@ -33,26 +35,39 @@ class TiendanubeOrderImporter
      */
     public function importar(array $orden): Pedido
     {
-        return DB::transaction(function () use ($orden) {
+        [$pedido, $esNuevo, $pagoNuevo] = DB::transaction(function () use ($orden) {
             $tnId = (string) $orden['id'];
             $pedido = Pedido::withTrashed()->where('tiendanube_order_id', $tnId)->first();
+            $esNuevo = false;
+            $pagoNuevo = null;
 
             if (!$pedido) {
                 $pedido = $this->crearPedido($orden);
+                $esNuevo = true;
             } elseif ($pedido->trashed()) {
-                return $pedido;
+                return [$pedido, false, null];
             }
 
             if (($orden['payment_status'] ?? null) === 'paid') {
-                $this->registrarPago($pedido, $orden);
+                $pagoNuevo = $this->registrarPago($pedido, $orden);
                 if ($pedido->tipo_pago !== 'unico') {
                     $pedido->tipo_pago = 'unico';
                     $pedido->save();
                 }
             }
 
-            return $pedido->fresh();
+            return [$pedido->fresh(), $esNuevo, $pagoNuevo];
         });
+
+        // Notifica fuera de la transacción: si entra ya pagado al crearse, solo notifica pedido creado;
+        // si ya existía impago y recién se paga, notifica el cobro. Actor null => llega a todos los destinatarios.
+        if ($esNuevo) {
+            $this->notificaciones->notificarPedidoCreado($pedido, null);
+        } elseif ($pagoNuevo !== null) {
+            $this->notificaciones->notificarCobroRegistrado($pagoNuevo, $pedido, null);
+        }
+
+        return $pedido;
     }
 
     /**
@@ -136,18 +151,18 @@ class TiendanubeOrderImporter
         return $pedido;
     }
 
-    private function registrarPago(Pedido $pedido, array $orden): void
+    private function registrarPago(Pedido $pedido, array $orden): ?Pago
     {
         $referencia = 'tiendanube:' . $orden['id'];
         if ($pedido->pagos()->where('referencia_externa', $referencia)->exists()) {
-            return; // ya registrado (webhook repetido)
+            return null; // ya registrado (webhook repetido)
         }
 
         $medio = $orden['gateway_name'] ?? $orden['gateway'] ?? 'tiendanube';
         $fecha = !empty($orden['paid_at']) ? \Carbon\Carbon::parse($orden['paid_at']) : now();
         $usuarioId = $pedido->user_id;
 
-        $pedido->pagos()->create([
+        return $pedido->pagos()->create([
             'monto' => (float) ($orden['total'] ?? 0),
             'moneda' => $orden['currency'] ?? 'ARS',
             'medio' => $medio,

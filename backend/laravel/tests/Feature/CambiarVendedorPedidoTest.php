@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Cliente;
+use App\Models\Pago;
 use App\Models\Pedido;
 use App\Models\Role;
 use App\Models\User;

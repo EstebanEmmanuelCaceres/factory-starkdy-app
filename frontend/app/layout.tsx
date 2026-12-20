@@ -2,6 +2,7 @@
 import type { Metadata } from 'next'
 import './globals.css'
 import { ModalProvider } from '@/components/Modal/context/ModalContext'
+import TiendanubeNexo from '@/components/TiendanubeNexo'
 
 export const metadata: Metadata = {
   title: {
@@ -11,6 +12,10 @@ export const metadata: Metadata = {
   description:
     'Plataforma de gestión industrial para control de operaciones, inventario, producción y personal de fábrica.',
   robots: 'noindex, nofollow',
+  icons: {
+    icon: '/icon.png?v=2',
+    shortcut: '/favicon.ico?v=2',
+  },
 }
 
 export default function RootLayout({
@@ -26,6 +31,7 @@ export default function RootLayout({
         <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
       </head>
       <body>
+        <TiendanubeNexo />
         <ModalProvider>
           {children}
           <div id="modal-root" />

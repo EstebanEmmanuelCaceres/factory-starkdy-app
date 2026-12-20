@@ -8,6 +8,8 @@ services:
         # Se incrusta en el bundle durante el build. Si cambia esta URL
         # hay que rebuildear: `docker compose up -d --build frontend`.
         - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
+        # ID de la app de Tiendanube para Nexo (mismo valor que TIENDANUBE_APP_ID del backend)
+        - NEXT_PUBLIC_TIENDANUBE_APP_ID=${NEXT_PUBLIC_TIENDANUBE_APP_ID:-}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     environment:

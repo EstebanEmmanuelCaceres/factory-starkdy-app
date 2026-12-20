@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
-import { type User, ROLE_COLORS } from '@/lib/auth'
+import { type User } from '@/lib/auth'
+import NotificacionesBell from '@/components/NotificacionesBell'
 
 const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/dashboard': { title: 'Dashboard', subtitle: 'Resumen general del sistema' },
@@ -14,6 +14,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/dashboard/tareas': { title: 'Mis Tareas', subtitle: 'Tareas operativas de producción' },
   '/dashboard/produccion': { title: 'Producción', subtitle: 'Tablero en vivo, tiempos e historial de producción' },
   '/dashboard/campanias': { title: 'Campañas', subtitle: 'Rendimiento de campañas de Meta y números de WhatsApp' },
+  '/dashboard/notificaciones': { title: 'Notificaciones', subtitle: 'Alertas de nuevos pedidos y cobros registrados' },
   '/dashboard/comandos': { title: 'Comandos e Integraciones', subtitle: 'Tiendanube y Mercado Libre: sincronización, OAuth, webhooks y catálogo' },
 }
 
@@ -51,6 +52,10 @@ export default function Header({ user, onToggleSidebar }: HeaderProps) {
 
       {/* Lado derecho */}
       <div className="header-right flex items-center gap-3">
+        <NotificacionesBell
+          user={user}
+          pageTitle={`${page.title} | Sistema Fábrica`}
+        />
         <div
           className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-950/40 px-2.5 py-1 rounded-full border border-slate-800/60"
           title="Sistema en línea"

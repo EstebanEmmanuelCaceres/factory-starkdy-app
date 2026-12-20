@@ -10,6 +10,7 @@ services:
     environment:
       - NODE_ENV=development
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
+      - NEXT_PUBLIC_TIENDANUBE_APP_ID=${NEXT_PUBLIC_TIENDANUBE_APP_ID:-}
       # Docker en Windows no avisa los cambios de archivos del volumen; con polling Next los detecta igual
       - WATCHPACK_POLLING=true
     volumes:
