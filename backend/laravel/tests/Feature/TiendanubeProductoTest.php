@@ -278,7 +278,7 @@ class TiendanubeProductoTest extends TestCase
         $this->assertSame('SKU-REUTILIZABLE', $nuevo->fresh()->sku);
     }
 
-    public function test_scheduler_registra_sincronizacion_horaria_de_productos_sin_reemplazar(): void
+    public function test_scheduler_registra_sincronizacion_diaria_de_productos_sin_reemplazar(): void
     {
         $eventos = collect(app(Schedule::class)->events())
             ->filter(fn ($e) => str_contains((string) $e->command, 'tiendanube:sincronizar-productos'));
@@ -286,7 +286,8 @@ class TiendanubeProductoTest extends TestCase
         $this->assertCount(1, $eventos);
 
         $evento = $eventos->first();
-        $this->assertSame('0 * * * *', $evento->expression);
+        $this->assertSame('0 12 * * *', $evento->expression);
+        $this->assertSame('America/Argentina/Buenos_Aires', $evento->timezone);
         $this->assertTrue($evento->runInBackground);
         $this->assertStringNotContainsString('--reemplazar', (string) $evento->command);
     }

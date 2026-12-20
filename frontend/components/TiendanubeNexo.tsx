@@ -14,7 +14,13 @@ import { useEffect } from 'react'
  */
 export default function TiendanubeNexo() {
   useEffect(() => {
-    if (window.self === window.top) return
+    let enIframe = false
+    try {
+      enIframe = window.self !== window.top
+    } catch {
+      enIframe = true
+    }
+    if (!enIframe) return
 
     const clientId = process.env.NEXT_PUBLIC_TIENDANUBE_APP_ID
     if (!clientId) {
@@ -34,7 +40,9 @@ export default function TiendanubeNexo() {
         })
       })
       .catch((error) => {
-        console.error('[Nexo] No se pudo conectar con el admin de Tiendanube:', error)
+        if (!cancelado) {
+          console.error('[Nexo] No se pudo conectar con el admin de Tiendanube:', error)
+        }
       })
 
     return () => {

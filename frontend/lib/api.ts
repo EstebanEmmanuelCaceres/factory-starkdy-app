@@ -1,5 +1,10 @@
 import axios from 'axios'
-import Cookies from 'js-cookie'
+import {
+  getAuthCookie,
+  clearAuthCookie,
+  safeStorageGet,
+  safeStorageRemove,
+} from './authCookie'
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api',
@@ -13,8 +18,7 @@ const api = axios.create({
 // ── Interceptor de REQUEST: adjuntar token ──────────────────────
 api.interceptors.request.use((config) => {
   if (typeof window !== 'undefined') {
-    const token =
-      localStorage.getItem('auth_token') || Cookies.get('auth_token')
+    const token = safeStorageGet('auth_token') || getAuthCookie()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -36,9 +40,9 @@ api.interceptors.response.use(
     }
 
     if (error.response?.status === 401 && typeof window !== 'undefined') {
-      localStorage.removeItem('auth_token')
-      localStorage.removeItem('auth_user')
-      Cookies.remove('auth_token')
+      safeStorageRemove('auth_token')
+      safeStorageRemove('auth_user')
+      clearAuthCookie()
       window.location.href = '/login'
     }
 

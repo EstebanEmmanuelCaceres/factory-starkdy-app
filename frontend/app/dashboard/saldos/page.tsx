@@ -1184,7 +1184,7 @@ function SaldosContent() {
 
 export default function SaldosPage() {
   return (
-    <RoleGuard allowedRoles={['vendedor', 'admin', 'encargado', 'supervisor']}>
+    <RoleGuard allowedRoles={['vendedor', 'admin', 'encargado', 'encargada', 'supervisor']}>
       <SaldosContent />
     </RoleGuard>
   )
