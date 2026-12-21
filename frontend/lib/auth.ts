@@ -8,6 +8,7 @@ export interface User {
   role: 'admin' | 'supervisor' | 'operator' | 'user' | 'vendedor' | 'disenador' | 'disenadora' | 'encargado' | 'operario'
   role_label: string
   role_id?: number
+  notificaciones_habilitadas?: string[]
   created_at: string
 }
 

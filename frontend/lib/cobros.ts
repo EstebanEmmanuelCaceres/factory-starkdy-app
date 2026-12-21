@@ -161,6 +161,12 @@ export async function getCobro(id: number): Promise<CobroDetail> {
   return data.data
 }
 
+/** Detalle de cobro accesible para admin y usuarios autorizados por notificación (GET /cobros/{id}). */
+export async function getCobroDetalle(id: number): Promise<CobroDetail> {
+  const { data } = await api.get<{ status: string; data: CobroDetail }>(`/cobros/${id}`)
+  return data.data
+}
+
 export async function createCobro(input: CreateCobroInput): Promise<CobroDetail> {
   const { data } = await api.post<{ status: string; data: CobroDetail }>('/admin/cobros', input)
   return data.data

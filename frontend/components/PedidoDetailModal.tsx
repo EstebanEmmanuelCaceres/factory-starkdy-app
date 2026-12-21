@@ -37,6 +37,16 @@ import BotonGuia from '@/components/Guia/BotonGuia'
 
 const PEDIDO_DETAIL_MODAL_ID = 'pedido-detail'
 
+export interface PedidoDetailModalNavigation {
+  onPrev: () => void
+  onNext: () => void
+  hasPrev: boolean
+  hasNext: boolean
+  currentIndex?: number
+  total?: number
+  disabled?: boolean
+}
+
 export interface PedidoDetailModalProps {
   pedido: Pedido | null
   isOpen: boolean
@@ -51,6 +61,10 @@ export interface PedidoDetailModalProps {
   clientShippingOnly?: boolean
   // Si se pasa, aparece "Crear reposición" (solo pedidos enviados, admin y encargado/a)
   onOpenReposicion?: (pedido: Pedido) => void
+  // Navegación entre pedidos (anterior / siguiente) cuando se abre desde una lista
+  navigation?: PedidoDetailModalNavigation
+  // ID opcional en la pila de modales para evitar colisiones si hay más de una instancia montada
+  modalId?: string
 }
 
 export default function PedidoDetailModal({
@@ -65,7 +79,9 @@ export default function PedidoDetailModal({
   canChangeStatus = true,
   canEditDescription = true,
   clientShippingOnly = false,
-  onOpenReposicion
+  onOpenReposicion,
+  navigation,
+  modalId = PEDIDO_DETAIL_MODAL_ID
 }: PedidoDetailModalProps) {
   const [currentPedido, setCurrentPedido] = useState<Pedido | null>(pedido)
   const currentPedidoRef = useRef<Pedido | null>(pedido)
@@ -104,16 +120,80 @@ export default function PedidoDetailModal({
   const [savingAtribucion, setSavingAtribucion] = useState(false)
 
   // Pila de modales: el detalle del pedido y, encima, el del cliente
-  const { open: openModal, close: closeModal } = useModalContext()
+  const { open: openModal, close: closeModal, isTop } = useModalContext()
   const [clientIdForModal, setClientIdForModal] = useState<number | null>(null)
+  const topAnchorRef = useRef<HTMLDivElement | null>(null)
+  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const isModalTop = isTop(modalId)
+  const isModalTopRef = useRef(isModalTop)
+  isModalTopRef.current = isModalTop
+
+  const isLightboxOpenRef = useRef(isLightboxOpen)
+  isLightboxOpenRef.current = isLightboxOpen
+
+  const navigationRef = useRef(navigation)
+  navigationRef.current = navigation
+
+  const hasNavigation = Boolean(navigation)
 
   // El padre controla isOpen; lo reflejamos en la pila del context.
   // Al cerrar el pedido también se cierra el modal de cliente que tenga encima.
   useEffect(() => {
     if (!isOpen) return
-    openModal(PEDIDO_DETAIL_MODAL_ID)
-    return () => closeModal(PEDIDO_DETAIL_MODAL_ID)
-  }, [isOpen, openModal, closeModal])
+    openModal(modalId)
+    return () => closeModal(modalId)
+  }, [isOpen, modalId, openModal, closeModal])
+
+  // Navegación por teclado (ArrowLeft / ArrowRight) mientras el modal está activo arriba de la pila
+  useEffect(() => {
+    if (!isOpen || !hasNavigation) return
+
+    const isEditableElement = (el: Element | null): boolean => {
+      if (!el || !(el instanceof HTMLElement)) return false
+      const tag = el.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+      if (el.isContentEditable) return true
+      if (el.closest('[contenteditable="true"], [contenteditable=""]')) return true
+      return false
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      if (e.defaultPrevented) return
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+
+      const nav = navigationRef.current
+      if (!nav || nav.disabled) return
+      if (!isModalTopRef.current) return
+      if (isLightboxOpenRef.current) return
+      if (document.querySelector('[role="dialog"][aria-label="Visor de imágenes"]')) return
+
+      const target = e.target as Element | null
+      if (isEditableElement(target) || isEditableElement(document.activeElement)) return
+
+      if (e.key === 'ArrowLeft') {
+        if (!nav.hasPrev) return
+        e.preventDefault()
+        nav.onPrev()
+      } else if (e.key === 'ArrowRight') {
+        if (!nav.hasNext) return
+        e.preventDefault()
+        nav.onNext()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, hasNavigation])
+
+  useEffect(() => {
+    return () => {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current)
+      }
+    }
+  }, [])
 
   const handleOpenClientModal = () => {
     const clienteId = currentPedido?.cliente_id ?? currentPedido?.cliente?.id
@@ -125,6 +205,7 @@ export default function PedidoDetailModal({
 
   // Sincronizar estado cuando cambia la prop 'pedido' u 'open'
   useEffect(() => {
+    currentPedidoRef.current = pedido
     setCurrentPedido(pedido)
     if (pedido) {
       setTempComentario(pedido.comentario || pedido.descripcion || '')
@@ -135,6 +216,22 @@ export default function PedidoDetailModal({
     setCoverIndex(0)
     setIsLightboxOpen(false)
     setIsEditingAtribucion(false)
+    setSavingAtribucion(false)
+    setIsEditCommentActive(false)
+    setOpenAccordions({})
+    setNotification('')
+    setError('')
+    setCompletingTaskId(null)
+    setCompletingProductId(null)
+    setRegeneratingProductId(null)
+    setCambiandoVendedor(false)
+    setClientIdForModal(null)
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current)
+      notificationTimerRef.current = null
+    }
+    const modalBody = topAnchorRef.current?.closest('.modal-body')
+    if (modalBody) modalBody.scrollTop = 0
   }, [pedido?.id, isOpen])
 
   // Cargar pedido completo y sus tareas (de las tareas salen las etapas)
@@ -142,21 +239,26 @@ export default function PedidoDetailModal({
     if (!isOpen || !pedido) return
 
     let isMounted = true
+    const targetPedidoId = pedido.id
+
+    // Limpiar tareas del pedido anterior inmediatamente para evitar datos obsoletos
+    setAssignments([])
+    setIsLoadingStages(true)
 
     const loadMissingData = async () => {
-      setIsLoadingStages(true)
       try {
         // 1. Obtener detalle actualizado del pedido (incluye el progreso)
-        const fullPedido = await getPedido(pedido.id).catch(() => pedido)
-        if (isMounted && fullPedido) {
+        const fullPedido = await getPedido(targetPedidoId).catch(() => pedido)
+        if (isMounted && fullPedido && currentPedidoRef.current?.id === targetPedidoId) {
+          currentPedidoRef.current = fullPedido
           setCurrentPedido(fullPedido)
           setTempComentario(fullPedido.comentario || fullPedido.descripcion || '')
         }
 
         // 2. Obtener las tareas del pedido (de ahí salen sus etapas, responsables y estados)
-        const loadedAssignments = await fetchResponsablesEtapas({ pedido_id: pedido.id }).catch(() => [])
+        const loadedAssignments = await fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => [])
 
-        if (isMounted) {
+        if (isMounted && currentPedidoRef.current?.id === targetPedidoId) {
           setAssignments(loadedAssignments)
         }
       } catch (err) {
@@ -200,20 +302,32 @@ export default function PedidoDetailModal({
   if (!isOpen || !currentPedido) return null
 
   const showNotification = (msg: string) => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current)
+    }
     setNotification(msg)
-    setTimeout(() => setNotification(''), 3000)
+    notificationTimerRef.current = setTimeout(() => {
+      setNotification('')
+      notificationTimerRef.current = null
+    }, 3000)
   }
 
   const handleStatusChange = async (newEstado: string) => {
     if (!canChangeStatus) return
+    const targetPedidoId = currentPedido.id
     try {
       setError('')
-      const updated = await updatePedido(currentPedido.id, { estado: newEstado })
-      setCurrentPedido(updated)
+      const updated = await updatePedido(targetPedidoId, { estado: newEstado })
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        currentPedidoRef.current = updated
+        setCurrentPedido(updated)
+        showNotification('Estado del pedido actualizado correctamente')
+      }
       if (onUpdatePedido) onUpdatePedido(updated)
-      showNotification('Estado del pedido actualizado correctamente')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al actualizar el estado')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al actualizar el estado')
+      }
     }
   }
 
@@ -227,30 +341,45 @@ export default function PedidoDetailModal({
 
   const handleCambiarVendedor = async (userId: number) => {
     if (!userId || userId === currentPedido.user_id) return
+    const targetPedidoId = currentPedido.id
     try {
       setError('')
       setCambiandoVendedor(true)
-      const updated = await updatePedido(currentPedido.id, { user_id: userId })
-      actualizarPedidoLocal({ user_id: updated.user_id, user: updated.user })
-      showNotification('Vendedor del pedido actualizado')
+      const updated = await updatePedido(targetPedidoId, { user_id: userId })
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        actualizarPedidoLocal({ user_id: updated.user_id, user: updated.user })
+        showNotification('Vendedor del pedido actualizado')
+      } else if (onUpdatePedido) {
+        onUpdatePedido(updated)
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al cambiar el vendedor')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al cambiar el vendedor')
+      }
     } finally {
-      setCambiandoVendedor(false)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setCambiandoVendedor(false)
+      }
     }
   }
 
   const handleSaveDescription = async () => {
     if (!canEditDescription) return
+    const targetPedidoId = currentPedido.id
     try {
       setError('')
-      const updated = await updatePedido(currentPedido.id, { comentario: tempComentario, descripcion: tempComentario })
-      setCurrentPedido(updated)
+      const updated = await updatePedido(targetPedidoId, { comentario: tempComentario, descripcion: tempComentario })
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        currentPedidoRef.current = updated
+        setCurrentPedido(updated)
+        setIsEditCommentActive(false)
+        showNotification('Descripción actualizada')
+      }
       if (onUpdatePedido) onUpdatePedido(updated)
-      setIsEditCommentActive(false)
-      showNotification('Descripción actualizada')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al guardar la descripción')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al guardar la descripción')
+      }
     }
   }
 
@@ -276,24 +405,31 @@ export default function PedidoDetailModal({
 
   const handleSaveAtribucion = async () => {
     if (!canEditAtribucion || !currentPedido || savingAtribucion) return
+    const targetPedidoId = currentPedido.id
     try {
       setError('')
       setSavingAtribucion(true)
       const campaniaToSend =
         atribucionCanal === 'ctwa' || asociarCampania ? atribucionCampaniaId || null : null
-      const updated = await actualizarAtribucion(currentPedido.id, {
+      const updated = await actualizarAtribucion(targetPedidoId, {
         canal_marketing: atribucionCanal,
         meta_campania_id: campaniaToSend,
       })
-      currentPedidoRef.current = updated
-      setCurrentPedido(updated)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        currentPedidoRef.current = updated
+        setCurrentPedido(updated)
+        setIsEditingAtribucion(false)
+        showNotification('Atribución actualizada correctamente')
+      }
       if (onUpdatePedido) onUpdatePedido(updated)
-      setIsEditingAtribucion(false)
-      showNotification('Atribución actualizada correctamente')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al actualizar la atribución')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al actualizar la atribución')
+      }
     } finally {
-      setSavingAtribucion(false)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setSavingAtribucion(false)
+      }
     }
   }
 
@@ -311,6 +447,7 @@ export default function PedidoDetailModal({
 
   const handleCompleteTask = async (task: ResponsableEtapa | null, stage: Etapa) => {
     if (!currentPedido) return
+    const targetPedidoId = currentPedido.id
     const targetKey = task?.id || stage.id
     try {
       setError('')
@@ -321,7 +458,7 @@ export default function PedidoDetailModal({
       } else {
         const storedUser = getStoredUser()
         const newTask = await assignTask({
-          pedido_id: currentPedido.id,
+          pedido_id: targetPedidoId,
           etapa_id: stage.id,
           user_id: storedUser?.id || null,
           estado: 'completado'
@@ -331,22 +468,33 @@ export default function PedidoDetailModal({
         }
       }
 
-      showNotification(`✓ Etapa "${stage.nombre}" completada`)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        showNotification(`✓ Etapa "${stage.nombre}" completada`)
+      }
 
       // Actualizar asignaciones
-      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: currentPedido.id }).catch(() => [])
-      setAssignments(updatedAssignments)
+      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => [])
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setAssignments(updatedAssignments)
+      }
 
       // Actualizar pedido por si cambió su estado global
-      const updatedPedido = await getPedido(currentPedido.id).catch(() => currentPedido)
+      const updatedPedido = await getPedido(targetPedidoId).catch(() => null)
       if (updatedPedido) {
-        setCurrentPedido(updatedPedido)
+        if (currentPedidoRef.current?.id === targetPedidoId) {
+          currentPedidoRef.current = updatedPedido
+          setCurrentPedido(updatedPedido)
+        }
         if (onUpdatePedido) onUpdatePedido(updatedPedido)
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al completar la etapa')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al completar la etapa')
+      }
     } finally {
-      setCompletingTaskId(null)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setCompletingTaskId(null)
+      }
     }
   }
 
@@ -354,30 +502,42 @@ export default function PedidoDetailModal({
   const handleCompleteAllStages = async (productoId: number, productoNombre: string) => {
     if (!currentPedido || completingProductId !== null) return
     if (!confirm(`¿Completar todas las etapas pendientes de "${productoNombre}"?`)) return
+    const targetPedidoId = currentPedido.id
 
     try {
       setError('')
       setCompletingProductId(productoId)
 
-      const { completadas } = await completarEtapasProducto(currentPedido.id, productoId)
-      showNotification(
-        completadas > 0
-          ? `✓ ${completadas} etapa(s) de "${productoNombre}" completadas`
-          : `"${productoNombre}" ya tenía todas sus etapas completadas`
-      )
+      const { completadas } = await completarEtapasProducto(targetPedidoId, productoId)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        showNotification(
+          completadas > 0
+            ? `✓ ${completadas} etapa(s) de "${productoNombre}" completadas`
+            : `"${productoNombre}" ya tenía todas sus etapas completadas`
+        )
+      }
 
       // Refrescar tareas (etapas y estados) y pedido (estado y progreso)
       const [updatedAssignments, updatedPedido] = await Promise.all([
-        fetchResponsablesEtapas({ pedido_id: currentPedido.id }).catch(() => assignments),
-        getPedido(currentPedido.id).catch(() => currentPedido)
+        fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => null),
+        getPedido(targetPedidoId).catch(() => null)
       ])
-      setAssignments(updatedAssignments)
-      setCurrentPedido(updatedPedido)
-      if (onUpdatePedido) onUpdatePedido(updatedPedido)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        if (updatedAssignments) setAssignments(updatedAssignments)
+        if (updatedPedido) {
+          currentPedidoRef.current = updatedPedido
+          setCurrentPedido(updatedPedido)
+        }
+      }
+      if (updatedPedido && onUpdatePedido) onUpdatePedido(updatedPedido)
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al completar las etapas del producto')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al completar las etapas del producto')
+      }
     } finally {
-      setCompletingProductId(null)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setCompletingProductId(null)
+      }
     }
   }
 
@@ -385,31 +545,44 @@ export default function PedidoDetailModal({
   const handleRegenerateStages = async (productoId: number, productoNombre: string) => {
     if (!currentPedido || regeneratingProductId !== null) return
     if (!confirm(`¿Regenerar las etapas de "${productoNombre}" con la última configuración del producto?\n\nSe agregan las etapas nuevas y se quitan las que no empezaron. Las ya iniciadas o completadas se conservan.`)) return
+    const targetPedidoId = currentPedido.id
 
     try {
       setError('')
       setRegeneratingProductId(productoId)
 
-      const { message } = await regenerarEtapasProducto(currentPedido.id, productoId)
-      showNotification(`✓ ${message}`)
+      const { message } = await regenerarEtapasProducto(targetPedidoId, productoId)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        showNotification(`✓ ${message}`)
+      }
 
       // Refrescar tareas (etapas y estados) y pedido (estado y progreso)
       const [updatedAssignments, updatedPedido] = await Promise.all([
-        fetchResponsablesEtapas({ pedido_id: currentPedido.id }).catch(() => assignments),
-        getPedido(currentPedido.id).catch(() => currentPedido)
+        fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => null),
+        getPedido(targetPedidoId).catch(() => null)
       ])
-      setAssignments(updatedAssignments)
-      setCurrentPedido(updatedPedido)
-      if (onUpdatePedido) onUpdatePedido(updatedPedido)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        if (updatedAssignments) setAssignments(updatedAssignments)
+        if (updatedPedido) {
+          currentPedidoRef.current = updatedPedido
+          setCurrentPedido(updatedPedido)
+        }
+      }
+      if (updatedPedido && onUpdatePedido) onUpdatePedido(updatedPedido)
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al regenerar las etapas del producto')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al regenerar las etapas del producto')
+      }
     } finally {
-      setRegeneratingProductId(null)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setRegeneratingProductId(null)
+      }
     }
   }
 
   const handleUncompleteTask = async (task: ResponsableEtapa | null, stage: Etapa) => {
     if (!currentPedido) return
+    const targetPedidoId = currentPedido.id
     const targetKey = task?.id || stage.id
     try {
       setError('')
@@ -420,34 +593,46 @@ export default function PedidoDetailModal({
       } else {
         const storedUser = getStoredUser()
         await assignTask({
-          pedido_id: currentPedido.id,
+          pedido_id: targetPedidoId,
           etapa_id: stage.id,
           user_id: storedUser?.id || null,
           estado: 'pendiente'
         })
       }
 
-      showNotification(`↩ Etapa "${stage.nombre}" marcada como sin completar`)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        showNotification(`↩ Etapa "${stage.nombre}" marcada como sin completar`)
+      }
 
       // Actualizar asignaciones
-      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: currentPedido.id }).catch(() => [])
-      setAssignments(updatedAssignments)
+      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => [])
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setAssignments(updatedAssignments)
+      }
 
       // Actualizar pedido por si cambió su estado global
-      const updatedPedido = await getPedido(currentPedido.id).catch(() => currentPedido)
+      const updatedPedido = await getPedido(targetPedidoId).catch(() => null)
       if (updatedPedido) {
-        setCurrentPedido(updatedPedido)
+        if (currentPedidoRef.current?.id === targetPedidoId) {
+          currentPedidoRef.current = updatedPedido
+          setCurrentPedido(updatedPedido)
+        }
         if (onUpdatePedido) onUpdatePedido(updatedPedido)
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al desmarcar la etapa')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al desmarcar la etapa')
+      }
     } finally {
-      setCompletingTaskId(null)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setCompletingTaskId(null)
+      }
     }
   }
 
   const handleStartTask = async (task: ResponsableEtapa | null, stage: Etapa) => {
     if (!currentPedido) return
+    const targetPedidoId = currentPedido.id
     const targetKey = task?.id || stage.id
     try {
       setError('')
@@ -458,7 +643,7 @@ export default function PedidoDetailModal({
       } else {
         const storedUser = getStoredUser()
         const newTask = await assignTask({
-          pedido_id: currentPedido.id,
+          pedido_id: targetPedidoId,
           etapa_id: stage.id,
           user_id: storedUser?.id || null,
           estado: 'en_progreso'
@@ -468,27 +653,39 @@ export default function PedidoDetailModal({
         }
       }
 
-      showNotification(`▶ Etapa "${stage.nombre}" puesta en progreso`)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        showNotification(`▶ Etapa "${stage.nombre}" puesta en progreso`)
+      }
 
       // Actualizar asignaciones
-      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: currentPedido.id }).catch(() => [])
-      setAssignments(updatedAssignments)
+      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => [])
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setAssignments(updatedAssignments)
+      }
 
       // Actualizar pedido por si cambió su estado global
-      const updatedPedido = await getPedido(currentPedido.id).catch(() => currentPedido)
+      const updatedPedido = await getPedido(targetPedidoId).catch(() => null)
       if (updatedPedido) {
-        setCurrentPedido(updatedPedido)
+        if (currentPedidoRef.current?.id === targetPedidoId) {
+          currentPedidoRef.current = updatedPedido
+          setCurrentPedido(updatedPedido)
+        }
         if (onUpdatePedido) onUpdatePedido(updatedPedido)
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al iniciar la etapa')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al iniciar la etapa')
+      }
     } finally {
-      setCompletingTaskId(null)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setCompletingTaskId(null)
+      }
     }
   }
 
   const handleCancelTask = async (task: ResponsableEtapa | null, stage: Etapa) => {
     if (!currentPedido) return
+    const targetPedidoId = currentPedido.id
     const targetKey = task?.id || stage.id
     try {
       setError('')
@@ -499,29 +696,40 @@ export default function PedidoDetailModal({
       } else {
         const storedUser = getStoredUser()
         await assignTask({
-          pedido_id: currentPedido.id,
+          pedido_id: targetPedidoId,
           etapa_id: stage.id,
           user_id: storedUser?.id || null,
           estado: 'pendiente'
         })
       }
 
-      showNotification(`⏸ Etapa "${stage.nombre}" pausada (a pendiente)`)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        showNotification(`⏸ Etapa "${stage.nombre}" pausada (a pendiente)`)
+      }
 
       // Actualizar asignaciones
-      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: currentPedido.id }).catch(() => [])
-      setAssignments(updatedAssignments)
+      const updatedAssignments = await fetchResponsablesEtapas({ pedido_id: targetPedidoId }).catch(() => [])
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setAssignments(updatedAssignments)
+      }
 
       // Actualizar pedido por si cambió su estado global
-      const updatedPedido = await getPedido(currentPedido.id).catch(() => currentPedido)
+      const updatedPedido = await getPedido(targetPedidoId).catch(() => null)
       if (updatedPedido) {
-        setCurrentPedido(updatedPedido)
+        if (currentPedidoRef.current?.id === targetPedidoId) {
+          currentPedidoRef.current = updatedPedido
+          setCurrentPedido(updatedPedido)
+        }
         if (onUpdatePedido) onUpdatePedido(updatedPedido)
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al pausar la etapa')
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setError(err instanceof Error ? err.message : 'Error al pausar la etapa')
+      }
     } finally {
-      setCompletingTaskId(null)
+      if (currentPedidoRef.current?.id === targetPedidoId) {
+        setCompletingTaskId(null)
+      }
     }
   }
 
@@ -583,14 +791,76 @@ export default function PedidoDetailModal({
 
   return (
     <Modal
-      id={PEDIDO_DETAIL_MODAL_ID}
+      id={modalId}
       onClose={onClose}
       className=""
       bodyClassName="!p-0"
     >
+      <div ref={topAnchorRef} />
+
+      {/* Barra de navegación entre pedidos (Anterior / Siguiente) */}
+      {navigation && (
+        <div className="flex items-center justify-between gap-3 bg-slate-950/90 border-b border-slate-800 px-4 py-3 pr-14 sm:px-6 sm:pr-16 rounded-t-2xl flex-shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (navigation.hasPrev && !navigation.disabled) navigation.onPrev()
+              }}
+              disabled={!navigation.hasPrev || Boolean(navigation.disabled)}
+              aria-label="Pedido anterior"
+              title={navigation.hasPrev ? 'Pedido anterior (←)' : 'Primer pedido de la lista'}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-slate-900 disabled:hover:border-slate-700/80 disabled:hover:text-slate-200 cursor-pointer"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]">
+                <path d="M15 6l-6 6 6 6" />
+              </svg>
+              <span className="hidden xs:inline sm:inline">Anterior</span>
+            </button>
+
+            {typeof navigation.currentIndex === 'number' &&
+              navigation.currentIndex >= 0 &&
+              typeof navigation.total === 'number' &&
+              navigation.total > 0 && (
+                <span
+                  className="rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-400"
+                  aria-live="polite"
+                  aria-atomic="true"
+                >
+                  <span className="text-white">{navigation.currentIndex + 1}</span>
+                  {' / '}
+                  {navigation.total}
+                </span>
+              )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (navigation.hasNext && !navigation.disabled) navigation.onNext()
+              }}
+              disabled={!navigation.hasNext || Boolean(navigation.disabled)}
+              aria-label="Pedido siguiente"
+              title={navigation.hasNext ? 'Pedido siguiente (→)' : 'Último pedido de la lista'}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-slate-900 disabled:hover:border-slate-700/80 disabled:hover:text-slate-200 cursor-pointer"
+            >
+              <span className="hidden xs:inline sm:inline">Siguiente</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]">
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-slate-500 select-none">
+            <span>Navegar con</span>
+            <kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">←</kbd>
+            <kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">→</kbd>
+          </span>
+        </div>
+      )}
+
       {/* Header de Imagen / Portada */}
       {coverUrl && (
-        <div className="relative h-64 sm:h-56 min-h-[280px] bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-center overflow-hidden rounded-t-2xl group flex-shrink-0">
+        <div className={`relative h-64 sm:h-56 min-h-[280px] bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-center overflow-hidden group flex-shrink-0 ${navigation ? '' : 'rounded-t-2xl'}`}>
           <div
             className="absolute inset-0 bg-cover bg-center opacity-25 blur-2xl scale-110 pointer-events-none"
             style={{ backgroundImage: `url(${coverUrl})` }}
@@ -1697,6 +1967,7 @@ export default function PedidoDetailModal({
             </h3>
 
             <PedidoComentarios
+              key={currentPedido.id}
               pedidoId={currentPedido.id}
               comentarios={currentPedido.comentarios ?? []}
               onChange={(comentarios) => actualizarPedidoLocal({ comentarios })}

@@ -36,6 +36,7 @@ class NotificacionController extends Controller
             'data' => NotificacionResource::collection($resultado['notificaciones'])->resolve($request),
             'meta' => [
                 'no_leidas' => $resultado['no_leidas'],
+                'tipos_habilitados' => $resultado['tipos_habilitados'],
             ],
         ]);
     }
@@ -46,10 +47,13 @@ class NotificacionController extends Controller
      */
     public function noLeidas(Request $request): JsonResponse
     {
+        $user = $request->user();
+
         return response()->json([
             'status' => 'success',
             'data' => [
-                'no_leidas' => $this->notificaciones->contarNoLeidas($request->user()),
+                'no_leidas' => $this->notificaciones->contarNoLeidas($user),
+                'tipos_habilitados' => $this->notificaciones->tiposHabilitadosParaUsuario($user),
             ],
         ]);
     }

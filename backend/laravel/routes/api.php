@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\MetricaController;
 use App\Http\Controllers\Api\UnidadesVendidasController;
 use App\Http\Controllers\Api\Admin\CobroController;
 use App\Http\Controllers\Api\Admin\MercadoLibreOAuthController;
+use App\Http\Controllers\Api\Admin\NotificacionConfigController;
 use App\Http\Controllers\Api\Admin\TiendanubeCommandController;
 use App\Http\Controllers\Api\ProductoImagenController;
 use App\Http\Controllers\Api\PedidoImagenController;
@@ -92,6 +93,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('mercadolibre/estado', [MercadoLibreOAuthController::class, 'estado']);
         Route::get('mercadolibre/auth-url', [MercadoLibreOAuthController::class, 'authUrl']);
         Route::delete('mercadolibre/desconectar', [MercadoLibreOAuthController::class, 'desconectar']);
+
+        // Configuración de notificaciones por usuario (solo admin)
+        Route::get('notificaciones/configuracion', [NotificacionConfigController::class, 'index']);
+        Route::patch('notificaciones/configuracion/usuarios/{user}', [NotificacionConfigController::class, 'updateUsuario']);
     });
 
     // ── Módulos de fábrica ──────────────────────────────
@@ -185,6 +190,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('notificaciones/{id}/leer', [NotificacionController::class, 'marcarLeida']);
 
     // ── Pagos de Pedidos ───────────────────────────────────────────
+    Route::get('cobros/{cobro}', [PagoController::class, 'show']);
     Route::post('pagos/comprobante', [PagoController::class, 'uploadComprobante']);
     Route::get('pedidos/{pedido}/pagos', [PagoController::class, 'index']);
     Route::post('pedidos/{pedido}/pagos', [PagoController::class, 'store']);

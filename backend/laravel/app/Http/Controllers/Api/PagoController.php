@@ -3,9 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\CobroResource;
+use App\Models\Notificacion;
 use App\Models\Pago;
 use App\Models\Pedido;
+use App\Services\CobroService;
 use App\Services\NotificacionService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -28,6 +32,33 @@ class PagoController extends Controller
         // Permitimos registrar pagos a admin, encargado y vendedor
         $allowedRoles = ['admin', 'encargado', 'vendedor'];
         return in_array($user->role?->slug, $allowedRoles);
+    }
+
+    /**
+     * Detalle de un cobro puntual (mismo formato que GET /api/admin/cobros/{cobro}).
+     * Accesible para admin o cualquier usuario con notificaciones de cobro habilitadas
+     * o que haya recibido una notificación de ese cobro.
+     */
+    public function show(Request $request, Pago $cobro, CobroService $cobroService): JsonResponse
+    {
+        $user = $request->user();
+        $puedeVer = $user && (
+            $user->isAdmin()
+            || $this->notificacionService->tieneTipoHabilitado($user, Notificacion::TIPO_COBRO_REGISTRADO)
+            || $this->notificacionService->usuarioRecibioNotificacionDeCobro($user, (int) $cobro->id)
+        );
+
+        if (!$puedeVer) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'No autorizado para ver este cobro.',
+            ], 403);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => new CobroResource($cobroService->obtener($cobro)),
+        ]);
     }
 
     /**
@@ -122,7 +153,7 @@ class PagoController extends Controller
             'pagado_at' => $validated['fecha_pago'] ?? now(), // por compatibilidad
             'estado' => 'pagado', // por defecto cobrado exitosamente
             'registrado_por' => auth()->id(),
-            'vendedor_id' => auth()->id(),
+            'vendedor_id' => $pedido->user_id ?? auth()->id(),
             'moneda' => 'ARS',
         ]);
 

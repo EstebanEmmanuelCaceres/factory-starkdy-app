@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { type User } from '@/lib/auth'
 import {
-  fetchNoLeidas,
+  emitOpenNotificacionEntity,
+  fetchNoLeidasInfo,
   fetchNotificaciones,
   formatTiempoRelativo,
   marcarNotificacionLeida,
@@ -16,7 +17,6 @@ import { useTabNotificationBadge } from '@/hooks/useTabNotificationBadge'
 
 const POLLING_MS = 30_000
 const DROPDOWN_LIMIT = 5
-const ROLES_CON_NOTIFICACIONES = ['admin']
 
 interface NotificacionesBellProps {
   user: User | null
@@ -25,45 +25,80 @@ interface NotificacionesBellProps {
 
 export default function NotificacionesBell({ user, pageTitle }: NotificacionesBellProps) {
   const router = useRouter()
-  const enabled = !!user && ROLES_CON_NOTIFICACIONES.includes(user.role)
+  const isAdmin = user?.role === 'admin'
+  const authenticated = Boolean(user)
 
+  const [tiposHabilitados, setTiposHabilitados] = useState<string[]>(
+    () => user?.notificaciones_habilitadas ?? []
+  )
   const [noLeidas, setNoLeidas] = useState(0)
   const [isOpen, setIsOpen] = useState(false)
   const [loadingList, setLoadingList] = useState(false)
   const [items, setItems] = useState<NotificacionItem[]>([])
-  const [markingAll, setMarkingAll] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
 
-  useTabNotificationBadge(enabled ? noLeidas : 0, pageTitle)
+  // Sincronizar tipos habilitados si /auth/me refresca el usuario
+  useEffect(() => {
+    if (Array.isArray(user?.notificaciones_habilitadas)) {
+      setTiposHabilitados(user.notificaciones_habilitadas)
+    }
+  }, [user?.notificaciones_habilitadas])
+
+  const hasAccess = authenticated && (isAdmin || tiposHabilitados.length > 0 || noLeidas > 0)
+
+  useTabNotificationBadge(hasAccess ? noLeidas : 0, pageTitle)
 
   const refreshCount = useCallback(async () => {
-    if (!enabled) return
+    if (!authenticated) return
     try {
-      const count = await fetchNoLeidas()
-      setNoLeidas(count)
+      const info = await fetchNoLeidasInfo()
+      setNoLeidas(info.no_leidas)
+      setTiposHabilitados(info.tipos_habilitados)
     } catch {
       // Silencioso para no interrumpir la navegación si hay un corte momentáneo
     }
-  }, [enabled])
+  }, [authenticated])
 
-  const loadDropdown = useCallback(async () => {
-    if (!enabled) return
+  const loadDropdownAndMarkRead = useCallback(async () => {
+    if (!authenticated) return
     setLoadingList(true)
     try {
       const res = await fetchNotificaciones({ limit: DROPDOWN_LIMIT })
-      setItems(res.data)
-      setNoLeidas(res.no_leidas)
+      setTiposHabilitados(res.tipos_habilitados)
+
+      const tieneNoLeidas = res.no_leidas > 0 || res.data.some((n) => !n.leida)
+      if (tieneNoLeidas) {
+        // Al abrir el panel, marcar automáticamente todas las notificaciones no leídas como leídas
+        const nowIso = new Date().toISOString()
+        setItems(
+          res.data.map((n) =>
+            n.leida ? n : { ...n, leida: true, leida_at: n.leida_at ?? nowIso }
+          )
+        )
+        setNoLeidas(0)
+        try {
+          await marcarTodasNotificacionesLeidas()
+        } catch {
+          // Si falla el backend, restaurar el estado real devuelto
+          setItems(res.data)
+          setNoLeidas(res.no_leidas)
+        }
+      } else {
+        setItems(res.data)
+        setNoLeidas(0)
+      }
     } catch {
       // Mantiene el último estado conocido
     } finally {
       setLoadingList(false)
     }
-  }, [enabled])
+  }, [authenticated])
 
   // Polling liviano cada 30s + al recuperar foco de la pestaña
   useEffect(() => {
-    if (!enabled) {
+    if (!authenticated) {
       setNoLeidas(0)
+      setTiposHabilitados([])
       return
     }
 
@@ -92,7 +127,7 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener(NOTIFICACIONES_UPDATED_EVENT, onExternalUpdate)
     }
-  }, [enabled, refreshCount])
+  }, [authenticated, refreshCount])
 
   // Cerrar dropdown al hacer clic afuera o apretar Escape
   useEffect(() => {
@@ -115,13 +150,13 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
     }
   }, [isOpen])
 
-  if (!enabled) return null
+  if (!hasAccess) return null
 
   const handleToggle = () => {
     const next = !isOpen
     setIsOpen(next)
     if (next) {
-      loadDropdown()
+      loadDropdownAndMarkRead()
     }
   }
 
@@ -139,19 +174,10 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
     }
 
     setIsOpen(false)
-    const destino = item.tipo === 'cobro_registrado' ? '/dashboard/cobros' : '/dashboard/pedidos'
-    router.push(destino)
-  }
-
-  const handleMarkAll = async () => {
-    if (markingAll || noLeidas === 0) return
-    setMarkingAll(true)
-    try {
-      await marcarTodasNotificacionesLeidas()
-      setItems((prev) => prev.map((n) => ({ ...n, leida: true })))
-      setNoLeidas(0)
-    } finally {
-      setMarkingAll(false)
+    const openedModal = emitOpenNotificacionEntity(item)
+    if (!openedModal) {
+      const destino = item.tipo === 'cobro_registrado' ? '/dashboard/cobros' : '/dashboard/pedidos'
+      router.push(destino)
     }
   }
 
@@ -162,6 +188,7 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
         onClick={handleToggle}
         className="relative p-2 rounded-xl text-slate-300 hover:text-white bg-slate-950/60 border border-slate-800 hover:bg-slate-800 transition flex items-center justify-center"
         aria-label="Notificaciones"
+        aria-expanded={isOpen}
         title={noLeidas > 0 ? `${noLeidas} notificación(es) sin leer` : 'Notificaciones'}
       >
         <svg
@@ -193,20 +220,33 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
               <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
                 Notificaciones
               </span>
-              {noLeidas > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 text-[10px] font-bold">
-                  {noLeidas} nueva{noLeidas === 1 ? '' : 's'}
-                </span>
-              )}
             </div>
-            {noLeidas > 0 && (
+
+            {isAdmin && (
               <button
                 type="button"
-                onClick={handleMarkAll}
-                disabled={markingAll}
-                className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 disabled:opacity-50 transition"
+                onClick={() => {
+                  setIsOpen(false)
+                  router.push('/dashboard/notificaciones?tab=configuracion')
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-white transition"
+                title="Configurar notificaciones por usuario"
               >
-                Marcar todas
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+                <span>Configurar</span>
               </button>
             )}
           </div>
@@ -224,13 +264,13 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
               </div>
             ) : (
               items.map((item) => {
-                const isCobro = item.tipo === 'cobro_registrado'
+                const isCobro = item.tipo === 'cobro_registrado' || item.entidad_tipo === 'pago'
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleItemClick(item)}
-                    className={`w-full text-left px-4 py-3 hover:bg-slate-800/60 transition flex items-start gap-3 ${
+                    className={`w-full text-left px-4 py-3 hover:bg-slate-800/60 transition flex items-start gap-3 cursor-pointer ${
                       !item.leida ? 'bg-blue-500/5' : ''
                     }`}
                   >

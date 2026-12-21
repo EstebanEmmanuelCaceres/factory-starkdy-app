@@ -15,6 +15,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/dashboard/produccion': { title: 'Producción', subtitle: 'Tablero en vivo, tiempos e historial de producción' },
   '/dashboard/campanias': { title: 'Campañas', subtitle: 'Rendimiento de campañas de Meta y números de WhatsApp' },
   '/dashboard/notificaciones': { title: 'Notificaciones', subtitle: 'Alertas de nuevos pedidos y cobros registrados' },
+  '/dashboard/notificaciones/configuracion': { title: 'Configuración de Notificaciones', subtitle: 'Gestioná qué notificaciones recibe cada usuario' },
   '/dashboard/comandos': { title: 'Comandos e Integraciones', subtitle: 'Tiendanube y Mercado Libre: sincronización, OAuth, webhooks y catálogo' },
 }
 

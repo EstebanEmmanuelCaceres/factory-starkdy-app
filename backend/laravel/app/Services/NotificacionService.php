@@ -15,9 +15,11 @@ use Illuminate\Support\Facades\Log;
  * Lógica de negocio del módulo de notificaciones internas.
  *
  * Reglas:
- * - Por el momento solo reciben notificaciones los usuarios con rol `admin` (extensible por tipo).
+ * - Por defecto reciben notificaciones los roles definidos en ROLES_DESTINATARIOS (`admin`),
+ *   pero un administrador puede habilitar o deshabilitar cada tipo para cualquier usuario
+ *   desde `notificacion_user_configs`.
  * - El usuario que dispara la acción (`$actorId`) nunca se auto-notifica, cualquiera sea su rol.
- * - Si el evento proviene de Tiendanube (`$actorId = null`), les llega a todos los destinatarios.
+ * - Si el evento proviene de Tiendanube (`$actorId = null`), les llega a todos los destinatarios habilitados.
  * - Las reposiciones no disparan notificaciones por el momento.
  */
 class NotificacionService
@@ -31,6 +33,120 @@ class NotificacionService
     public function __construct(
         private readonly NotificacionRepository $notificaciones
     ) {
+    }
+
+    /**
+     * Catálogo de tipos de notificaciones disponibles.
+     *
+     * @return list<array{tipo: string, label: string, descripcion: string}>
+     */
+    public function tiposCatalogo(): array
+    {
+        return array_values(Notificacion::CATALOGO_TIPOS);
+    }
+
+    /**
+     * Configuración efectiva (tipo => bool) para un usuario combinando overrides explícitos
+     * con el valor por defecto de su rol.
+     *
+     * @param array<string, bool>|null $overrides
+     * @return array<string, bool>
+     */
+    public function configEfectivaParaUsuario(User $user, ?array $overrides = null): array
+    {
+        $user->loadMissing('role:id,name,slug');
+        $roleSlug = $user->role?->slug;
+        $overrides ??= $this->notificaciones->obtenerConfigsDeUsuario($user->id);
+
+        $config = [];
+        foreach (Notificacion::tiposValidos() as $tipo) {
+            if (array_key_exists($tipo, $overrides)) {
+                $config[$tipo] = (bool) $overrides[$tipo];
+            } else {
+                $rolesDefault = self::ROLES_DESTINATARIOS[$tipo] ?? [];
+                $config[$tipo] = $roleSlug !== null && in_array($roleSlug, $rolesDefault, true);
+            }
+        }
+
+        return $config;
+    }
+
+    /**
+     * Lista de claves de tipos de notificación habilitados para un usuario.
+     *
+     * @return list<string>
+     */
+    public function tiposHabilitadosParaUsuario(User $user): array
+    {
+        $config = $this->configEfectivaParaUsuario($user);
+
+        return array_values(array_keys(array_filter($config)));
+    }
+
+    public function tieneTipoHabilitado(User $user, string $tipo): bool
+    {
+        $config = $this->configEfectivaParaUsuario($user);
+
+        return (bool) ($config[$tipo] ?? false);
+    }
+
+    public function usuarioRecibioNotificacionDeCobro(User $user, int $cobroId): bool
+    {
+        return $this->notificaciones->usuarioRecibioNotificacionDeEntidad(
+            $user->id,
+            Notificacion::ENTIDAD_PAGO,
+            $cobroId
+        );
+    }
+
+    /**
+     * Lista el catálogo de tipos y todos los usuarios con su configuración efectiva de notificaciones.
+     *
+     * @return array{
+     *     tipos: list<array{tipo: string, label: string, descripcion: string}>,
+     *     usuarios: list<array<string, mixed>>
+     * }
+     */
+    public function listarConfiguracionUsuarios(): array
+    {
+        $usuarios = User::query()
+            ->with('role:id,name,slug')
+            ->orderBy('name')
+            ->get();
+
+        $overridesPorUsuario = $this->notificaciones->obtenerTodasLasConfigsPorUsuario();
+
+        return [
+            'tipos' => $this->tiposCatalogo(),
+            'usuarios' => $usuarios->map(function (User $u) use ($overridesPorUsuario) {
+                $overrides = $overridesPorUsuario[$u->id] ?? [];
+                return $this->formatearUsuarioConfig($u, $overrides);
+            })->values()->all(),
+        ];
+    }
+
+    /**
+     * Actualiza (parcial o totalmente) la configuración de notificaciones de un usuario.
+     *
+     * @param array<string, bool> $config
+     * @return array<string, mixed>
+     */
+    public function actualizarConfiguracionUsuario(User $user, array $config): array
+    {
+        $normalizado = [];
+        foreach ($config as $tipo => $habilitado) {
+            if (in_array($tipo, Notificacion::tiposValidos(), true)) {
+                $normalizado[$tipo] = (bool) $habilitado;
+            }
+        }
+
+        if (!empty($normalizado)) {
+            $this->notificaciones->guardarConfigsUsuario($user->id, $normalizado);
+        }
+
+        $user->loadMissing('role:id,name,slug');
+
+        return $this->formatearUsuarioConfig($user);
     }
 
     public function notificarPedidoCreado(Pedido $pedido, ?int $actorId = null): ?Notificacion
@@ -98,6 +214,7 @@ class NotificacionService
             'actor_id' => $actorEfectivoId,
             'metadata' => [
                 'pago_id' => (int) $pago->id,
+                'cobro_id' => (int) $pago->id,
                 'pedido_id' => (int) $pedido->id,
                 'pedido_codigo' => (string) $pedido->codigo,
                 'cliente_nombre' => $clienteNombre,
@@ -110,33 +227,52 @@ class NotificacionService
     }
 
     /**
-     * @return array{notificaciones: Collection<int, NotificacionUsuario>, no_leidas: int}
+     * @return array{
+     *     notificaciones: Collection<int, NotificacionUsuario>,
+     *     no_leidas: int,
+     *     tipos_habilitados: list<string>
+     * }
      */
     public function listarParaUsuario(User $user, int $limit = 20, bool $soloNoLeidas = false): array
     {
+        $tiposHabilitados = $this->tiposHabilitadosParaUsuario($user);
+
         return [
-            'notificaciones' => $this->notificaciones->listarParaUsuario($user->id, $limit, $soloNoLeidas),
-            'no_leidas' => $this->notificaciones->contarNoLeidas($user->id),
+            'notificaciones' => $this->notificaciones->listarParaUsuario(
+                $user->id,
+                $tiposHabilitados,
+                $limit,
+                $soloNoLeidas
+            ),
+            'no_leidas' => $this->notificaciones->contarNoLeidas($user->id, $tiposHabilitados),
+            'tipos_habilitados' => $tiposHabilitados,
         ];
     }
 
     public function contarNoLeidas(User $user): int
     {
-        return $this->notificaciones->contarNoLeidas($user->id);
+        $tiposHabilitados = $this->tiposHabilitadosParaUsuario($user);
+
+        return $this->notificaciones->contarNoLeidas($user->id, $tiposHabilitados);
     }
 
     public function marcarLeida(User $user, int $notificacionUsuarioId): ?NotificacionUsuario
     {
-        return $this->notificaciones->marcarLeida($notificacionUsuarioId, $user->id);
+        $tiposHabilitados = $this->tiposHabilitadosParaUsuario($user);
+
+        return $this->notificaciones->marcarLeida($notificacionUsuarioId, $user->id, $tiposHabilitados);
     }
 
     public function marcarTodasLeidas(User $user): int
     {
-        return $this->notificaciones->marcarTodasLeidas($user->id);
+        $tiposHabilitados = $this->tiposHabilitadosParaUsuario($user);
+
+        return $this->notificaciones->marcarTodasLeidas($user->id, $tiposHabilitados);
     }
 
     /**
-     * Resuelve destinatarios excluyendo al actor y persiste el evento.
+     * Resuelve destinatarios según la configuración por usuario (con fallback por rol)
+     * excluyendo al actor y persiste el evento.
      * Nunca propaga excepciones para no interrumpir la creación de pedidos o cobros.
      *
      * @param array<string, mixed> $datos
@@ -144,8 +280,12 @@ class NotificacionService
     private function despachar(string $tipo, array $datos, ?int $actorId): ?Notificacion
     {
         try {
-            $roles = self::ROLES_DESTINATARIOS[$tipo] ?? [];
-            $destinatarios = $this->notificaciones->obtenerDestinatariosPorRoles($roles, $actorId);
+            $rolesPorDefecto = self::ROLES_DESTINATARIOS[$tipo] ?? [];
+            $destinatarios = $this->notificaciones->obtenerDestinatariosParaTipo(
+                $tipo,
+                $rolesPorDefecto,
+                $actorId
+            );
 
             if (empty($destinatarios)) {
                 return null;
@@ -163,6 +303,25 @@ class NotificacionService
 
             return null;
         }
+    }
+
+    /**
+     * @param array<string, bool>|null $overrides
+     * @return array<string, mixed>
+     */
+    private function formatearUsuarioConfig(User $user, ?array $overrides = null): array
+    {
+        return [
+            'id' => (int) $user->id,
+            'name' => (string) $user->name,
+            'email' => (string) $user->email,
+            'role' => $user->role ? [
+                'id' => (int) $user->role->id,
+                'name' => (string) $user->role->name,
+                'slug' => (string) $user->role->slug,
+            ] : null,
+            'config' => $this->configEfectivaParaUsuario($user, $overrides),
+        ];
     }
 
     private function nombreCliente(Pedido $pedido): string

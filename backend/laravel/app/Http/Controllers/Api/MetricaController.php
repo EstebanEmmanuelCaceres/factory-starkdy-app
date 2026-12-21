@@ -25,7 +25,7 @@ class MetricaController extends Controller
     private const ROLES_SIN_ACCESO = ['operario', 'operator'];
 
     /**
-     * Métricas de cobros de un período.
+     * Métricas de cobros y comisiones de un período (criterio cohorte del período).
      *
      * Parámetros (todos opcionales):
      * - mes: 1-12. Si no se envía, se usa el mes actual. 0 = todo el año.
@@ -33,10 +33,13 @@ class MetricaController extends Controller
      * - vendedor_id: filtra por el vendedor del pedido (pedidos.user_id). Sin él, trae todos.
      *
      * Criterios:
-     * - cobrado: pagos con estado 'pagado' RECIBIDOS en el período (por fecha de pago),
-     *   sin importar cuándo se creó el pedido ni en qué estado está.
-     * - total_pedidos / por_cobrar: pedidos CREADOS en el período, excluyendo cancelados.
-     *   por_cobrar es la suma de (precio - total pagado) de cada uno de esos pedidos.
+     * - total_pedidos, cobrado, cantidad_pagos y por_cobrar corresponden TODOS a los pedidos
+     *   activos de venta (ventas()->noCancelados()) creados en el período seleccionado.
+     * - cobrado: suma de pagos con estado 'pagado' de esos mismos pedidos, sin importar en qué
+     *   mes ingresó el cobro ni qué usuario lo registró.
+     * - por_cobrar: saldo pendiente de esos mismos pedidos (SUM(GREATEST(0, precio - pagado))).
+     * - comision: escala evaluada sobre total_pedidos (0-39M: 2%, 40-50M: 3%, 51M+: 4%)
+     *   cuando hay un vendedor activo; en 0 cuando se consulta toda la fábrica sin vendedor.
      */
     public function cobros(Request $request): JsonResponse
     {
@@ -73,24 +76,11 @@ class MetricaController extends Controller
             ? $currentUser->id
             : ($validated['vendedor_id'] ?? null);
 
-        // ── Cobrado: pagos recibidos en el período ─────────────────────
-        // Fecha del pago: fecha_pago, o pagado_at / created_at para registros viejos sin fecha_pago
-        $pagosQuery = Pago::query()
-            ->where('estado', 'pagado')
-            ->whereRaw('COALESCE(fecha_pago, pagado_at, created_at) BETWEEN ? AND ?', [$desde, $hasta]);
-
-        if ($vendedorId) {
-            $pagosQuery->delVendedor($vendedorId);
-        }
-
-        $cobrado = (float) (clone $pagosQuery)->sum('monto');
-        $cantidadPagos = (clone $pagosQuery)->count();
-
-        // ── Pedidos del período (valor total y saldo por cobrar) ───────
+        // ── Pedidos activos de venta creados en el período ─────────────
         $pedidosQuery = Pedido::query()
             ->ventas() // las reposiciones no son ventas
-            ->whereBetween('created_at', [$desde, $hasta])
-            ->whereDoesntHave('ultimoEstado', fn ($q) => $q->where('estado', 'cancelado'));
+            ->noCancelados()
+            ->whereBetween('created_at', [$desde, $hasta]);
 
         if ($vendedorId) {
             $pedidosQuery->where('user_id', $vendedorId);
@@ -101,18 +91,33 @@ class MetricaController extends Controller
             ->addSelect([
                 'total_pagado' => Pago::selectRaw('COALESCE(SUM(monto), 0)')
                     ->whereColumn('pagos.pedido_id', 'pedidos.id')
-                    ->where('estado', 'pagado'),
+                    ->where('estado', Pago::ESTADO_PAGADO),
+                'cantidad_pagos' => Pago::selectRaw('COUNT(*)')
+                    ->whereColumn('pagos.pedido_id', 'pedidos.id')
+                    ->where('estado', Pago::ESTADO_PAGADO),
             ])
             ->toBase()
             ->get();
 
         $totalPedidos = 0.0;
+        $cobrado = 0.0;
         $porCobrar = 0.0;
+        $cantidadPagos = 0;
+
         foreach ($pedidos as $pedido) {
             $precio = (float) ($pedido->precio ?? 0);
+            $pagado = (float) ($pedido->total_pagado ?? 0);
             $totalPedidos += $precio;
-            $porCobrar += max(0, $precio - (float) $pedido->total_pagado);
+            $cobrado += $pagado;
+            $porCobrar += max(0, $precio - $pagado);
+            $cantidadPagos += (int) ($pedido->cantidad_pagos ?? 0);
         }
+
+        $totalPedidos = round($totalPedidos, 2);
+        $cobrado = round($cobrado, 2);
+        $porCobrar = round($porCobrar, 2);
+
+        $comision = $this->calcularComision($totalPedidos, $cobrado, $porCobrar, $vendedorId !== null);
 
         return response()->json([
             'status' => 'success',
@@ -124,13 +129,56 @@ class MetricaController extends Controller
                     'hasta' => $hasta->toDateString(),
                 ],
                 'vendedor_id' => $vendedorId,
-                'total_pedidos' => round($totalPedidos, 2),
+                'total_pedidos' => $totalPedidos,
                 'cantidad_pedidos' => $pedidos->count(),
-                'cobrado' => round($cobrado, 2),
+                'cobrado' => $cobrado,
                 'cantidad_pagos' => $cantidadPagos,
-                'por_cobrar' => round($porCobrar, 2),
+                'por_cobrar' => $porCobrar,
+                'comision' => $comision,
             ],
         ]);
+    }
+
+    /**
+     * Calcula la comisión escalonada sobre total_pedidos:
+     * < 40M -> 2%, 40M..50.99M -> 3%, >= 51M -> 4%.
+     * Sin vendedor seleccionado devuelve todos los valores en 0 (conservando base_escala).
+     */
+    private function calcularComision(
+        float $totalPedidos,
+        float $cobrado,
+        float $porCobrar,
+        bool $aplicaVendedor
+    ): array {
+        if (!$aplicaVendedor) {
+            return [
+                'porcentaje' => 0,
+                'tasa' => 0.0,
+                'base_escala' => $totalPedidos,
+                'sobre_cobrado' => 0.0,
+                'sobre_por_cobrar' => 0.0,
+                'sobre_total' => 0.0,
+            ];
+        }
+
+        if ($totalPedidos >= 51_000_000) {
+            $porcentaje = 4;
+        } elseif ($totalPedidos >= 40_000_000) {
+            $porcentaje = 3;
+        } else {
+            $porcentaje = 2;
+        }
+
+        $tasa = $porcentaje / 100;
+
+        return [
+            'porcentaje' => $porcentaje,
+            'tasa' => $tasa,
+            'base_escala' => $totalPedidos,
+            'sobre_cobrado' => round($cobrado * $tasa, 2),
+            'sobre_por_cobrar' => round($porCobrar * $tasa, 2),
+            'sobre_total' => round($totalPedidos * $tasa, 2),
+        ];
     }
 
     /**
@@ -210,6 +258,7 @@ class MetricaController extends Controller
             $pagosRows = Pago::query()
                 ->join('pedidos', 'pedidos.id', '=', 'pagos.pedido_id')
                 ->where('pagos.estado', 'pagado')
+                ->whereHas('pedido', fn ($q) => $q->ventas()->noCancelados())
                 ->whereIn(DB::raw('COALESCE(pagos.vendedor_id, pedidos.user_id)'), $vendedorIds)
                 ->whereRaw('COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at) BETWEEN ? AND ?', [$desde, $hasta])
                 ->selectRaw('DATE(COALESCE(pagos.fecha_pago, pagos.pagado_at, pagos.created_at)) as fecha')

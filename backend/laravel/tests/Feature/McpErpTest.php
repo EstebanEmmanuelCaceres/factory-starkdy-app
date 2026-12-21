@@ -262,4 +262,120 @@ class McpErpTest extends TestCase
             ->assertStructuredContentPath('total', 2)
             ->assertStructuredContentPath('variantes.1.stock', null);
     }
+
+    // ── OAuth 2.1 (Claude.ai / Claude Desktop) ──────────────────────
+
+    public function test_rutas_oauth_discovery_y_www_authenticate(): void
+    {
+        $wwwAuth = $this->llamarMcp(null)
+            ->assertStatus(401)
+            ->headers->get('WWW-Authenticate');
+
+        $this->assertIsString($wwwAuth);
+        $this->assertStringContainsString('resource_metadata=', $wwwAuth);
+        $this->assertStringContainsString('/.well-known/oauth-protected-resource/api/mcp', $wwwAuth);
+
+        $this->getJson('/.well-known/oauth-protected-resource/api/mcp')
+            ->assertOk()
+            ->assertJsonPath('scopes_supported', ['mcp:use']);
+
+        $this->getJson('/.well-known/oauth-authorization-server')
+            ->assertOk()
+            ->assertJsonPath('code_challenge_methods_supported', ['S256'])
+            ->assertJsonPath('scopes_supported', ['mcp:use'])
+            ->assertJsonStructure(['issuer', 'authorization_endpoint', 'token_endpoint', 'registration_endpoint']);
+    }
+
+    public function test_flujo_oauth_pkce_completo_y_restriccion_solo_admin(): void
+    {
+        // 1. Registro dinámico del cliente (como hace Claude)
+        $registro = $this->postJson('/oauth/register', [
+            'client_name' => 'Claude',
+            'redirect_uris' => ['https://claude.ai/api/mcp/auth_callback'],
+        ])->assertCreated();
+
+        $clientId = $registro->json('client_id');
+        $this->assertNotEmpty($clientId);
+
+        // 2. Inicio del flujo PKCE S256 sin sesión -> redirige a /oauth/login
+        $verifier = str_repeat('a', 64);
+        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+        $query = http_build_query([
+            'client_id' => $clientId,
+            'redirect_uri' => 'https://claude.ai/api/mcp/auth_callback',
+            'response_type' => 'code',
+            'scope' => 'mcp:use',
+            'state' => 'estado-prueba-123',
+            'code_challenge' => $challenge,
+            'code_challenge_method' => 'S256',
+        ]);
+
+        $this->get("/oauth/authorize?{$query}")
+            ->assertRedirect(route('login'));
+
+        // 3. Un usuario no-admin no puede iniciar sesión en /oauth/login
+        $vendedor = $this->crearUsuario('vendedor');
+        $this->from('/oauth/login')->post('/oauth/login', [
+            '_token' => session()->token(),
+            'email' => $vendedor->email,
+            'password' => 'password',
+        ])->assertRedirect('/oauth/login')->assertSessionHasErrors('email');
+        $this->assertGuest('web');
+
+        // 4. Un admin sí inicia sesión y ve la pantalla de autorización
+        $loginRedirect = $this->post('/oauth/login', [
+            '_token' => session()->token(),
+            'email' => $this->admin->email,
+            'password' => 'password',
+        ])->assertRedirect()->headers->get('Location');
+        $this->assertStringContainsString('/oauth/authorize?', (string) $loginRedirect);
+
+        $vista = $this->get((string) $loginRedirect)
+            ->assertOk()
+            ->assertSee('Autorizar acceso al ERP')
+            ->assertSee('Claude');
+
+        preg_match('/name="auth_token"\s+value="([^"]+)"/', $vista->getContent(), $match);
+        $this->assertNotEmpty($match[1] ?? null);
+
+        // 5. Aprueba la autorización y obtiene el authorization code
+        $aprobacion = $this->post('/oauth/authorize', [
+            '_token' => session()->token(),
+            'state' => 'estado-prueba-123',
+            'client_id' => $clientId,
+            'auth_token' => $match[1],
+        ])->assertRedirect();
+
+        $location = $aprobacion->headers->get('Location');
+        $this->assertIsString($location);
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $params);
+        $this->assertSame('estado-prueba-123', $params['state'] ?? null);
+        $this->assertNotEmpty($params['code'] ?? null);
+
+        // 6. Intercambia el code + verifier por access_token y refresh_token
+        $tokenResp = $this->post('/oauth/token', [
+            'grant_type' => 'authorization_code',
+            'client_id' => $clientId,
+            'redirect_uri' => 'https://claude.ai/api/mcp/auth_callback',
+            'code_verifier' => $verifier,
+            'code' => $params['code'],
+        ])->assertOk();
+
+        $accessToken = $tokenResp->json('access_token');
+        $this->assertNotEmpty($accessToken);
+        $this->assertNotEmpty($tokenResp->json('refresh_token'));
+
+        // 7. Sin sesión web, el token OAuth entra al MCP, pero NO al resto de la API Sanctum
+        $this->app['auth']->guard('web')->logout();
+        $this->flushSession();
+
+        $this->llamarMcp($accessToken)->assertOk()->assertSee('pedidos_atrasados');
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($accessToken)->getJson('/api/pedidos')->assertStatus(401);
+
+        // 8. Si el usuario deja de ser admin, el token OAuth deja de entrar (403)
+        $this->admin->update(['role_id' => $vendedor->role_id]);
+        $this->llamarMcp($accessToken)->assertStatus(403);
+    }
 }

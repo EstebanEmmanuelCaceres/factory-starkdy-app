@@ -74,6 +74,14 @@ class User extends Authenticatable
         return $this->hasMany(ResponsableEtapa::class, 'user_id');
     }
 
+    /**
+     * Configuración de tipos de notificaciones habilitados/deshabilitados para este usuario.
+     */
+    public function notificacionConfigs(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(NotificacionUserConfig::class, 'user_id');
+    }
+
     // ── Helpers de rol ────────────────────────────────────────────
     public function isAdmin(): bool
     {

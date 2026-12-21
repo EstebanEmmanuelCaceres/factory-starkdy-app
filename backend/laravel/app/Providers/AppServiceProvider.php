@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Mcp\Support\TokenMcp;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Mcp\Server\Registrar;
+use Laravel\Passport\Passport;
 use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
@@ -25,5 +27,13 @@ class AppServiceProvider extends ServiceProvider
         Sanctum::authenticateAccessTokensUsing(
             fn($token, bool $valido) => $valido && TokenMcp::permitidoEn($token, request())
         );
+
+        // OAuth 2.1 (Passport) para conectores MCP externos (Claude.ai / Claude Desktop)
+        Passport::authorizationView('oauth.authorize');
+        Passport::tokensExpireIn(now()->addDays(15));
+        Passport::refreshTokensExpireIn(now()->addDays(30));
+        Passport::tokensCan([
+            Registrar::OAUTH_SCOPE => 'Consultar el ERP en modo solo lectura (pedidos, producción, saldos y stock)',
+        ]);
     }
 }
