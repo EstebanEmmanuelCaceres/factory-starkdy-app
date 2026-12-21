@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@tiendanube/nexo": "^1.4.0",
     "axios": "^1.7.2",
     "js-cookie": "^3.0.5",
     "jspdf": "^4.2.1",

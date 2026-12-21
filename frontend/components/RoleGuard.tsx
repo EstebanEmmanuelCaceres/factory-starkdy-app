@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { getStoredUser } from '@/lib/auth'
+import { getStoredUser, type User } from '@/lib/auth'
 
 interface RoleGuardProps {
   children: React.ReactNode
-  allowedRoles: ('admin' | 'supervisor' | 'operator' | 'user' | 'vendedor' | 'disenador' | 'disenadora' | 'encargado' | 'operario')[]
+  allowedRoles: User['role'][]
   fallbackHref?: string
 }
 

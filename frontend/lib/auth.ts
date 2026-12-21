@@ -1,11 +1,18 @@
-import Cookies from 'js-cookie'
 import api from './api'
+import {
+  setAuthCookie,
+  getAuthCookie,
+  clearAuthCookie,
+  safeStorageGet,
+  safeStorageSet,
+  safeStorageRemove,
+} from './authCookie'
 
 export interface User {
   id: number
   name: string
   email: string
-  role: 'admin' | 'supervisor' | 'operator' | 'user' | 'vendedor' | 'disenador' | 'disenadora' | 'encargado' | 'operario'
+  role: 'admin' | 'supervisor' | 'operator' | 'user' | 'vendedor' | 'disenador' | 'disenadora' | 'encargado' | 'encargada' | 'operario'
   role_label: string
   role_id?: number
   notificaciones_habilitadas?: string[]
@@ -29,9 +36,9 @@ export async function login(
   })
 
   // Persistir token en cookie (para middleware SSR) y localStorage (para client)
-  Cookies.set('auth_token', data.token, { expires: 7, sameSite: 'lax' })
-  localStorage.setItem('auth_token', data.token)
-  localStorage.setItem('auth_user', JSON.stringify(data.user))
+  setAuthCookie(data.token)
+  safeStorageSet('auth_token', data.token)
+  safeStorageSet('auth_user', JSON.stringify(data.user))
 
   return data
 }
@@ -49,9 +56,9 @@ export async function register(
   })
 
   // Persistir token en cookie y localStorage
-  Cookies.set('auth_token', data.token, { expires: 7, sameSite: 'lax' })
-  localStorage.setItem('auth_token', data.token)
-  localStorage.setItem('auth_user', JSON.stringify(data.user))
+  setAuthCookie(data.token)
+  safeStorageSet('auth_token', data.token)
+  safeStorageSet('auth_user', JSON.stringify(data.user))
 
   return data
 }
@@ -63,9 +70,9 @@ export async function logout(): Promise<void> {
   } catch {
     // Si falla el servidor, igual limpiamos localmente
   } finally {
-    Cookies.remove('auth_token')
-    localStorage.removeItem('auth_token')
-    localStorage.removeItem('auth_user')
+    clearAuthCookie()
+    safeStorageRemove('auth_token')
+    safeStorageRemove('auth_user')
   }
 }
 
@@ -85,7 +92,7 @@ export async function fetchUsers(): Promise<User[]> {
 export function getStoredUser(): User | null {
   if (typeof window === 'undefined') return null
   try {
-    const raw = localStorage.getItem('auth_user')
+    const raw = safeStorageGet('auth_user')
     return raw ? (JSON.parse(raw) as User) : null
   } catch {
     return null
@@ -94,7 +101,7 @@ export function getStoredUser(): User | null {
 
 export function getToken(): string | null {
   if (typeof window === 'undefined') return null
-  return localStorage.getItem('auth_token') || Cookies.get('auth_token') || null
+  return safeStorageGet('auth_token') || getAuthCookie()
 }
 
 export function isAuthenticated(): boolean {
@@ -110,5 +117,6 @@ export const ROLE_COLORS: Record<string, string> = {
   disenador: '#EC4899',  // Rosa
   disenadora: '#EC4899', // Rosa
   encargado: '#8B5CF6',  // Violeta
+  encargada: '#8B5CF6',  // Violeta
   operario: '#10B981',   // Esmeralda
 }
