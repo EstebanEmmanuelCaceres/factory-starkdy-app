@@ -301,4 +301,179 @@ class NotificacionesTest extends TestCase
             ->assertJsonPath('data.actualizadas', 1)
             ->assertJsonPath('data.no_leidas', 0);
     }
+
+    public function test_solo_admin_puede_gestionar_configuracion_de_notificaciones(): void
+    {
+        // Vendedor (no admin) recibe 403 en lectura y actualización
+        $this->actingAs($this->vendedor)
+            ->getJson('/api/admin/notificaciones/configuracion')
+            ->assertForbidden();
+
+        $this->actingAs($this->vendedor)
+            ->patchJson("/api/admin/notificaciones/configuracion/usuarios/{$this->vendedor->id}", [
+                'config' => [Notificacion::TIPO_PEDIDO_CREADO => true],
+            ])
+            ->assertForbidden();
+
+        // Admin puede consultar catálogo y configuración por defecto
+        $resp = $this->actingAs($this->adminA)
+            ->getJson('/api/admin/notificaciones/configuracion')
+            ->assertOk()
+            ->assertJsonCount(2, 'data.tipos');
+
+        $usuarios = collect($resp->json('data.usuarios'))->keyBy('id');
+        $this->assertTrue($usuarios[$this->adminA->id]['config'][Notificacion::TIPO_PEDIDO_CREADO]);
+        $this->assertTrue($usuarios[$this->adminA->id]['config'][Notificacion::TIPO_COBRO_REGISTRADO]);
+        $this->assertFalse($usuarios[$this->vendedor->id]['config'][Notificacion::TIPO_PEDIDO_CREADO]);
+        $this->assertFalse($usuarios[$this->vendedor->id]['config'][Notificacion::TIPO_COBRO_REGISTRADO]);
+
+        // Tipo inválido devuelve 422
+        $this->actingAs($this->adminA)
+            ->patchJson("/api/admin/notificaciones/configuracion/usuarios/{$this->vendedor->id}", [
+                'config' => ['tipo_inexistente' => true],
+            ])
+            ->assertUnprocessable();
+    }
+
+    public function test_configuracion_por_usuario_controla_creacion_y_listado_de_notificaciones(): void
+    {
+        // Admin A habilita pedido_creado para vendedor y deshabilita cobro_registrado para adminB
+        $this->actingAs($this->adminA)
+            ->patchJson("/api/admin/notificaciones/configuracion/usuarios/{$this->vendedor->id}", [
+                'config' => [Notificacion::TIPO_PEDIDO_CREADO => true],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.config.pedido_creado', true)
+            ->assertJsonPath('data.config.cobro_registrado', false);
+
+        $this->actingAs($this->adminA)
+            ->patchJson("/api/admin/notificaciones/configuracion/usuarios/{$this->adminB->id}", [
+                'config' => [Notificacion::TIPO_COBRO_REGISTRADO => false],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.config.pedido_creado', true)
+            ->assertJsonPath('data.config.cobro_registrado', false);
+
+        // /auth/me refleja notificaciones_habilitadas
+        $this->actingAs($this->vendedor)
+            ->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('user.notificaciones_habilitadas', [Notificacion::TIPO_PEDIDO_CREADO]);
+
+        // Admin A crea un pedido -> vendedor y adminB lo reciben
+        $pedidoResp = $this->actingAs($this->adminA)
+            ->postJson('/api/pedidos', [
+                'cliente_id' => $this->cliente->id,
+                'codigo' => 'PD-CFG-1',
+                'prioridad' => 'normal',
+                'fecha_entrega' => now()->addDays(7)->toDateString(),
+                'precio' => 100000,
+            ])
+            ->assertCreated();
+        $pedidoId = $pedidoResp->json('data.id');
+
+        // Admin A registra un cobro -> adminB NO lo recibe (deshabilitado), vendedor NO lo recibe
+        $this->actingAs($this->adminA)
+            ->postJson('/api/admin/cobros', [
+                'pedido_id' => $pedidoId,
+                'monto' => 30000,
+                'medio_pago' => 'transferencia',
+                'tipo_cobro' => 'parcial',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($this->vendedor)
+            ->getJson('/api/notificaciones')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.tipo', Notificacion::TIPO_PEDIDO_CREADO)
+            ->assertJsonPath('meta.no_leidas', 1)
+            ->assertJsonPath('meta.tipos_habilitados', [Notificacion::TIPO_PEDIDO_CREADO]);
+
+        $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.tipo', Notificacion::TIPO_PEDIDO_CREADO)
+            ->assertJsonPath('meta.no_leidas', 1);
+
+        // Si el admin luego deshabilita pedido_creado para vendedor, desaparece de su listado y contador
+        $this->actingAs($this->adminA)
+            ->patchJson("/api/admin/notificaciones/configuracion/usuarios/{$this->vendedor->id}", [
+                'config' => [Notificacion::TIPO_PEDIDO_CREADO => false],
+            ])
+            ->assertOk();
+
+        $this->actingAs($this->vendedor)
+            ->getJson('/api/notificaciones')
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.no_leidas', 0)
+            ->assertJsonPath('meta.tipos_habilitados', []);
+
+        $this->actingAs($this->vendedor)
+            ->getJson('/api/notificaciones/no-leidas')
+            ->assertOk()
+            ->assertJsonPath('data.no_leidas', 0)
+            ->assertJsonPath('data.tipos_habilitados', []);
+    }
+
+    public function test_metadata_notificaciones_y_endpoint_detalle_cobro_para_modales(): void
+    {
+        $pedido = Pedido::create([
+            'cliente_id' => $this->cliente->id,
+            'user_id' => $this->vendedor->id,
+            'codigo' => 'PD-MODAL-1',
+            'prioridad' => 'normal',
+            'precio' => 100000,
+            'estado' => 'en_progreso',
+        ]);
+
+        // Admin A registra un cobro
+        $cobroResp = $this->actingAs($this->adminA)
+            ->postJson('/api/admin/cobros', [
+                'pedido_id' => $pedido->id,
+                'monto' => 45000,
+                'medio_pago' => 'transferencia',
+                'tipo_cobro' => 'parcial',
+            ])
+            ->assertCreated();
+        $cobroId = $cobroResp->json('data.id');
+
+        // Admin B ve metadata con cobro_id, pago_id y pedido_id
+        $this->actingAs($this->adminB)
+            ->getJson('/api/notificaciones')
+            ->assertOk()
+            ->assertJsonPath('data.0.entidad_tipo', Notificacion::ENTIDAD_PAGO)
+            ->assertJsonPath('data.0.entidad_id', $cobroId)
+            ->assertJsonPath('data.0.metadata.cobro_id', $cobroId)
+            ->assertJsonPath('data.0.metadata.pago_id', $cobroId)
+            ->assertJsonPath('data.0.metadata.pedido_id', $pedido->id);
+
+        // Admin puede consultar GET /api/cobros/{cobro}
+        $this->actingAs($this->adminB)
+            ->getJson("/api/cobros/{$cobroId}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $cobroId)
+            ->assertJsonPath('data.pedido.id', $pedido->id)
+            ->assertJsonPath('data.monto', 45000);
+
+        // Vendedor sin cobro_registrado habilitado recibe 403
+        $this->actingAs($this->vendedor)
+            ->getJson("/api/cobros/{$cobroId}")
+            ->assertForbidden();
+
+        // Al habilitar cobro_registrado para vendedor, puede abrir el detalle del cobro
+        $this->actingAs($this->adminA)
+            ->patchJson("/api/admin/notificaciones/configuracion/usuarios/{$this->vendedor->id}", [
+                'config' => [Notificacion::TIPO_COBRO_REGISTRADO => true],
+            ])
+            ->assertOk();
+
+        $this->actingAs($this->vendedor)
+            ->getJson("/api/cobros/{$cobroId}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $cobroId)
+            ->assertJsonPath('data.pedido.codigo', 'PD-MODAL-1');
+    }
 }

@@ -43,6 +43,9 @@ docker compose exec -T -e COMPOSER_ALLOW_SUPERUSER=1 backend composer install --
 echo -e "\n${YELLOW}🗄️  5. Verificando migraciones de base de datos...${NC}"
 docker compose exec -T backend php artisan migrate --force || true
 
+echo -e "\n${YELLOW}🔑 5b. Verificando llaves OAuth de Passport (MCP)...${NC}"
+docker compose exec -T backend php artisan passport:keys --no-interaction || true
+
 echo -e "\n${YELLOW}🧼 6. Liberando imágenes residuales de Docker...${NC}"
 docker image prune -f || true
 

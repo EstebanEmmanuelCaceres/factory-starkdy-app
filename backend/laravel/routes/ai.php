@@ -5,7 +5,10 @@ use App\Mcp\Servers\ErpServer;
 use App\Mcp\Support\TokenMcp;
 use Laravel\Mcp\Facades\Mcp;
 
-// Conector MCP de solo lectura para Claude. Los tokens se crean con `php artisan mcp:token crear`.
+// Rutas OAuth 2.1 (/.well-known/* y /oauth/register) para Claude.ai / Claude Desktop.
+Mcp::oauthRoutes();
+
+// Conector MCP de solo lectura para Claude (acepta OAuth Passport y tokens `mcp:token` de Sanctum).
 Mcp::web('/' . TokenMcp::RUTA, ErpServer::class)
     ->middleware([AutenticarMcp::class, 'throttle:60,1'])
     ->name('mcp.erp');

@@ -11,6 +11,7 @@ export interface NotificacionMetadata {
   pedido_id?: number
   pedido_codigo?: string
   pago_id?: number
+  cobro_id?: number
   cliente_nombre?: string
   monto?: number
   medio_pago?: string
@@ -34,8 +35,39 @@ export interface NotificacionItem {
   created_at: string | null
 }
 
+export interface NotificacionTipoConfig {
+  tipo: TipoNotificacion
+  label: string
+  descripcion: string
+}
+
+export interface NotificacionUsuarioConfig {
+  id: number
+  name: string
+  email: string
+  role: {
+    id: number
+    name: string
+    slug: string
+  } | null
+  config: Record<string, boolean>
+}
+
+export interface NotificacionesConfigResponse {
+  tipos: NotificacionTipoConfig[]
+  usuarios: NotificacionUsuarioConfig[]
+}
+
+export interface NotificacionOpenEntityDetail {
+  tipo: 'pedido' | 'cobro'
+  id: number
+}
+
 /** Evento de ventana para sincronizar el contador entre Header y /dashboard/notificaciones */
 export const NOTIFICACIONES_UPDATED_EVENT = 'notificaciones:updated'
+
+/** Evento global para abrir el modal de pedido o cobro desde cualquier notificación */
+export const NOTIFICACION_OPEN_ENTITY_EVENT = 'notificaciones:open-entity'
 
 export function emitNotificacionesUpdated(noLeidas?: number): void {
   if (typeof window === 'undefined') return
@@ -44,14 +76,56 @@ export function emitNotificacionesUpdated(noLeidas?: number): void {
   )
 }
 
+export function getNotificacionCobroId(item: NotificacionItem): number | null {
+  const isCobro = item.tipo === 'cobro_registrado' || item.entidad_tipo === 'pago'
+  if (!isCobro) return null
+  const raw = item.metadata?.cobro_id ?? item.metadata?.pago_id ?? item.entidad_id
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+export function getNotificacionPedidoId(item: NotificacionItem): number | null {
+  const isPedido = item.tipo === 'pedido_creado' || item.entidad_tipo === 'pedido'
+  if (!isPedido) return null
+  const raw = item.metadata?.pedido_id ?? item.entidad_id
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+export function emitOpenNotificacionEntity(item: NotificacionItem): boolean {
+  if (typeof window === 'undefined') return false
+
+  const cobroId = getNotificacionCobroId(item)
+  if (cobroId !== null) {
+    window.dispatchEvent(
+      new CustomEvent<NotificacionOpenEntityDetail>(NOTIFICACION_OPEN_ENTITY_EVENT, {
+        detail: { tipo: 'cobro', id: cobroId },
+      })
+    )
+    return true
+  }
+
+  const pedidoId = getNotificacionPedidoId(item)
+  if (pedidoId !== null) {
+    window.dispatchEvent(
+      new CustomEvent<NotificacionOpenEntityDetail>(NOTIFICACION_OPEN_ENTITY_EVENT, {
+        detail: { tipo: 'pedido', id: pedidoId },
+      })
+    )
+    return true
+  }
+
+  return false
+}
+
 export async function fetchNotificaciones(params?: {
   limit?: number
   solo_no_leidas?: boolean
-}): Promise<{ data: NotificacionItem[]; no_leidas: number }> {
+}): Promise<{ data: NotificacionItem[]; no_leidas: number; tipos_habilitados: string[] }> {
   const { data } = await api.get<{
     status: string
     data: NotificacionItem[]
-    meta: { no_leidas: number }
+    meta: { no_leidas: number; tipos_habilitados?: string[] }
   }>('/notificaciones', {
     params: {
       limit: params?.limit,
@@ -62,14 +136,50 @@ export async function fetchNotificaciones(params?: {
   return {
     data: data.data ?? [],
     no_leidas: data.meta?.no_leidas ?? 0,
+    tipos_habilitados: data.meta?.tipos_habilitados ?? [],
+  }
+}
+
+export async function fetchNoLeidasInfo(): Promise<{
+  no_leidas: number
+  tipos_habilitados: string[]
+}> {
+  const { data } = await api.get<{
+    status: string
+    data: { no_leidas: number; tipos_habilitados?: string[] }
+  }>('/notificaciones/no-leidas')
+  return {
+    no_leidas: data.data?.no_leidas ?? 0,
+    tipos_habilitados: data.data?.tipos_habilitados ?? [],
   }
 }
 
 export async function fetchNoLeidas(): Promise<number> {
-  const { data } = await api.get<{ status: string; data: { no_leidas: number } }>(
-    '/notificaciones/no-leidas'
-  )
-  return data.data?.no_leidas ?? 0
+  const info = await fetchNoLeidasInfo()
+  return info.no_leidas
+}
+
+export async function fetchNotificacionesConfig(): Promise<NotificacionesConfigResponse> {
+  const { data } = await api.get<{
+    status: string
+    data: NotificacionesConfigResponse
+  }>('/admin/notificaciones/configuracion')
+  return {
+    tipos: data.data?.tipos ?? [],
+    usuarios: data.data?.usuarios ?? [],
+  }
+}
+
+export async function updateUsuarioNotificacionesConfig(
+  userId: number,
+  config: Record<string, boolean>
+): Promise<NotificacionUsuarioConfig> {
+  const { data } = await api.patch<{
+    status: string
+    message?: string
+    data: NotificacionUsuarioConfig
+  }>(`/admin/notificaciones/configuracion/usuarios/${userId}`, { config })
+  return data.data
 }
 
 export async function marcarNotificacionLeida(

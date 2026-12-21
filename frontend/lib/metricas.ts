@@ -7,17 +7,28 @@ export interface MetricasCobrosFilters {
   vendedor_id?: number
 }
 
+export interface ComisionMetricas {
+  porcentaje: number
+  tasa: number
+  base_escala: number
+  sobre_cobrado: number
+  sobre_por_cobrar: number
+  sobre_total: number
+}
+
 export interface MetricasCobros {
   periodo: { mes: number; anio: number; desde: string; hasta: string }
   vendedor_id: number | null
-  // Suma de precios de los pedidos creados en el período (sin cancelados)
+  // Suma de precios de los pedidos activos de venta creados en el período
   total_pedidos: number
   cantidad_pedidos: number
-  // Pagos con estado 'pagado' recibidos en el período (por fecha de pago)
+  // Suma de pagos con estado 'pagado' correspondientes a los pedidos creados en el período
   cobrado: number
   cantidad_pagos: number
-  // Saldo pendiente de los pedidos creados en el período
+  // Saldo pendiente de los pedidos creados en el período (cierra: total_pedidos = cobrado + por_cobrar)
   por_cobrar: number
+  // Comisión del período (0 cuando no hay vendedor seleccionado)
+  comision?: ComisionMetricas
 }
 
 export async function fetchMetricasCobros(filters?: MetricasCobrosFilters): Promise<MetricasCobros> {

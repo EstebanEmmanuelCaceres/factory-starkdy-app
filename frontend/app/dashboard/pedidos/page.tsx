@@ -127,6 +127,9 @@ function PedidosPageContent() {
   // Estados para el Modal de Visualización Trello
   const [isViewModalOpen, setIsViewModalOpen] = useState(false)
   const [selectedPedidoForView, setSelectedPedidoForView] = useState<Pedido | null>(null)
+  const selectedPedidoForViewIdRef = useRef<number | null>(null)
+  selectedPedidoForViewIdRef.current = selectedPedidoForView?.id ?? null
+  const viewModalRequestIdRef = useRef(0)
   // Pedido elegido para reponer (lo usa ReposicionModal)
   const [pedidoAReponer, setPedidoAReponer] = useState<Pedido | null>(null)
   const [nuevoComentario, setNuevoComentario] = useState('')
@@ -406,15 +409,6 @@ function PedidosPageContent() {
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, filterPrioridad, filterEstado, filterVendedor, filterCanal, filterCampania])
-
-  const loadTaskAssignments = async (pedidoId: number) => {
-    try {
-      const assignments = await fetchResponsablesEtapas({ pedido_id: pedidoId })
-      setTaskAssignments(assignments)
-    } catch (err) {
-      console.error('Error al cargar asignaciones de tareas:', err)
-    }
-  }
 
   const reloadStages = async () => {
     try {
@@ -920,6 +914,8 @@ function PedidosPageContent() {
   }
 
   const handleOpenViewModal = async (pedido: Pedido) => {
+    const requestId = ++viewModalRequestIdRef.current
+    selectedPedidoForViewIdRef.current = pedido.id
     setSelectedPedidoForView(pedido)
     setTempComentario(pedido.comentario || (pedido as any).descripcion || '')
     setNuevoComentario('')
@@ -928,21 +924,34 @@ function PedidosPageContent() {
     setVerTodosProductos(false)
     setIsViewModalOpen(true)
 
-    // Cargar asignaciones de tareas para este pedido
-    await loadTaskAssignments(pedido.id)
+    // Cargar asignaciones de tareas para este pedido (ignorando respuestas viejas al navegar rápido)
+    try {
+      const assignments = await fetchResponsablesEtapas({ pedido_id: pedido.id })
+      if (requestId === viewModalRequestIdRef.current && selectedPedidoForViewIdRef.current === pedido.id) {
+        setTaskAssignments(assignments)
+      }
+    } catch (err) {
+      console.error('Error al cargar asignaciones de tareas:', err)
+    }
+
+    if (requestId !== viewModalRequestIdRef.current) return
 
     // Precargar imágenes del pedido para la portada estilo Trello
     try {
       const orderImgs = await fetchOrderImages(pedido.id)
-      const primaryImg = orderImgs.find(img => img.es_principal) || orderImgs[0]
-      setSelectedPedidoForView(prev => prev && prev.id === pedido.id ? {
-        ...prev,
-        imagenes: orderImgs,
-        imagen_principal: primaryImg
-      } : prev)
+      if (requestId === viewModalRequestIdRef.current && selectedPedidoForViewIdRef.current === pedido.id) {
+        const primaryImg = orderImgs.find(img => img.es_principal) || orderImgs[0]
+        setSelectedPedidoForView(prev => prev && prev.id === pedido.id ? {
+          ...prev,
+          imagenes: orderImgs,
+          imagen_principal: primaryImg
+        } : prev)
+      }
     } catch (err) {
       console.error('Error al precargar imágenes del pedido:', err)
     }
+
+    if (requestId !== viewModalRequestIdRef.current) return
 
     // Cargar las etapas asociadas a los productos del pedido
     const productIds = pedido.productos?.map((p) => p.id) || []
@@ -1178,6 +1187,26 @@ function PedidosPageContent() {
     (currentPage - 1) * ITEMS_PER_PAGE,
     currentPage * ITEMS_PER_PAGE
   )
+
+  // Navegación anterior/siguiente dentro del modal siguiendo la lista filtrada y ordenada actual
+  const currentViewPedidoIndex = selectedPedidoForView
+    ? filteredAndSortedPedidos.findIndex((p) => p.id === selectedPedidoForView.id)
+    : -1
+  const hasPrevPedido = currentViewPedidoIndex > 0
+  const hasNextPedido =
+    currentViewPedidoIndex >= 0 && currentViewPedidoIndex < filteredAndSortedPedidos.length - 1
+
+  const navigateViewPedido = (direction: -1 | 1) => {
+    if (currentViewPedidoIndex < 0) return
+    const nextIndex = currentViewPedidoIndex + direction
+    if (nextIndex < 0 || nextIndex >= filteredAndSortedPedidos.length) return
+    const nextPedido = filteredAndSortedPedidos[nextIndex]
+    const targetPage = Math.floor(nextIndex / ITEMS_PER_PAGE) + 1
+    if (targetPage !== currentPage) {
+      setCurrentPage(targetPage)
+    }
+    handleOpenViewModal(nextPedido)
+  }
 
   const renderPagination = (position: 'top' | 'bottom') =>
     totalPages > 1 ? (
@@ -2225,19 +2254,36 @@ function PedidosPageContent() {
           pedido={selectedPedidoForView}
           isOpen={isViewModalOpen}
           onClose={() => {
+            viewModalRequestIdRef.current += 1
+            selectedPedidoForViewIdRef.current = null
             setIsViewModalOpen(false)
             setSelectedPedidoForView(null)
           }}
           onUpdatePedido={(updated) => {
-            setSelectedPedidoForView(updated)
+            setSelectedPedidoForView((prev) => (prev?.id === updated.id ? updated : prev))
             setPedidos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
-            fetchResponsablesEtapas({ pedido_id: updated.id }).then(setTaskAssignments).catch(console.error)
+            fetchResponsablesEtapas({ pedido_id: updated.id })
+              .then((assignments) => {
+                if (selectedPedidoForViewIdRef.current === updated.id) {
+                  setTaskAssignments(assignments)
+                }
+              })
+              .catch(console.error)
           }}
           taskAssignments={taskAssignments}
           onOpenGallery={(pedidoToGallery) => handleOpenImagesModal(pedidoToGallery)}
           onOpenPayments={(pedidoToPay) => handleOpenPaymentsModal(pedidoToPay)}
           onOpenEdit={(pedidoToEdit) => handleOpenEditModal(pedidoToEdit)}
           onOpenReposicion={handleReponer}
+          navigation={{
+            onPrev: () => navigateViewPedido(-1),
+            onNext: () => navigateViewPedido(1),
+            hasPrev: hasPrevPedido,
+            hasNext: hasNextPedido,
+            currentIndex: currentViewPedidoIndex,
+            total: filteredAndSortedPedidos.length,
+            disabled: isEditModalOpen || isPaymentsModalOpen || isImagesModalOpen,
+          }}
         />
 
         {/* Modal de Gestión de Imágenes del Pedido */}

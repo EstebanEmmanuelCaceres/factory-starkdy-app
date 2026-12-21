@@ -14,9 +14,12 @@ interface CobroDetailModalProps {
   cobroId: number | null
   // Cambia cuando el cobro se editó o canceló, para volver a pedirlo
   refreshKey: number
-  onEdit: (cobro: CobroDetail) => void
-  onCancel: (cobro: CobroDetail) => void
+  onEdit?: (cobro: CobroDetail) => void
+  onCancel?: (cobro: CobroDetail) => void
   onComprobanteUpdated?: (cobro: CobroDetail) => void
+  modalId?: string
+  fetcher?: (id: number) => Promise<CobroDetail>
+  canUploadComprobante?: boolean
 }
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -26,30 +29,52 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </div>
 )
 
-export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel, onComprobanteUpdated }: CobroDetailModalProps) => {
-  const { isOpen } = useModal(COBRO_DETAIL_MODAL_ID)
+export const CobroDetailModal = ({
+  cobroId,
+  refreshKey,
+  onEdit,
+  onCancel,
+  onComprobanteUpdated,
+  modalId = COBRO_DETAIL_MODAL_ID,
+  fetcher = getCobro,
+  canUploadComprobante = true,
+}: CobroDetailModalProps) => {
+  const { isOpen } = useModal(modalId)
   const [cobro, setCobro] = useState<CobroDetail | null>(null)
   const [error, setError] = useState('')
 
-  // Se pide el cobro al back (GET /admin/cobros/{id}) para mostrar los datos actualizados
+  // Se pide el cobro al back para mostrar los datos actualizados
   useEffect(() => {
     if (!isOpen || cobroId === null) return
+    let active = true
     setError('')
-    getCobro(cobroId)
-      .then(setCobro)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Error al cargar el cobro'))
-  }, [isOpen, cobroId, refreshKey])
+    setCobro(null)
+    fetcher(cobroId)
+      .then((data) => {
+        if (active) setCobro(data)
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : 'Error al cargar el cobro')
+      })
+    return () => {
+      active = false
+    }
+  }, [isOpen, cobroId, refreshKey, fetcher])
 
   // Al cerrar se limpia, para no mostrar el cobro anterior mientras carga el siguiente
   useEffect(() => {
-    if (!isOpen) setCobro(null)
+    if (!isOpen) {
+      setCobro(null)
+      setError('')
+    }
   }, [isOpen])
 
   const anulado = cobro?.estado === 'anulado'
+  const showActionBar = !anulado && Boolean(onCancel || onEdit)
 
   return (
     <Modal
-      id={COBRO_DETAIL_MODAL_ID}
+      id={modalId}
       className="!max-w-lg !overflow-y-auto"
       loading={!cobro && !error}
       loadingText="Cargando cobro..."
@@ -87,7 +112,7 @@ export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel, onComp
                     <ComprobanteLink url={cobro.comprobante_url} className="text-blue-400 hover:underline">
                       Ver comprobante
                     </ComprobanteLink>
-                    {!anulado && (
+                    {!anulado && canUploadComprobante && (
                       <QuickComprobanteButton
                         cobroId={cobro.id}
                         label="Cambiar"
@@ -101,7 +126,7 @@ export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel, onComp
                       />
                     )}
                   </div>
-                ) : !anulado ? (
+                ) : !anulado && canUploadComprobante ? (
                   <QuickComprobanteButton
                     cobroId={cobro.id}
                     label="Cargar comprobante"
@@ -126,14 +151,18 @@ export const CobroDetailModal = ({ cobroId, refreshKey, onEdit, onCancel, onComp
               </div>
             )}
 
-            {!anulado && (
+            {showActionBar && (
               <div className="flex justify-end gap-3 border-t border-slate-800 pt-4">
-                <button type="button" onClick={() => onCancel(cobro)} className="rounded-xl px-4 py-2 text-sm font-semibold text-rose-400 transition hover:bg-rose-500/10 cursor-pointer">
-                  Cancelar cobro
-                </button>
-                <button type="button" onClick={() => onEdit(cobro)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 cursor-pointer">
-                  Editar
-                </button>
+                {onCancel && (
+                  <button type="button" onClick={() => onCancel(cobro)} className="rounded-xl px-4 py-2 text-sm font-semibold text-rose-400 transition hover:bg-rose-500/10 cursor-pointer">
+                    Cancelar cobro
+                  </button>
+                )}
+                {onEdit && (
+                  <button type="button" onClick={() => onEdit(cobro)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 cursor-pointer">
+                    Editar
+                  </button>
+                )}
               </div>
             )}
           </>

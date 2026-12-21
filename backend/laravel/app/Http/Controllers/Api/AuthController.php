@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\NotificacionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -12,6 +13,10 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    public function __construct(
+        private readonly NotificacionService $notificacionService
+    ) {
+    }
     /**
      * Iniciar sesión y obtener token de acceso.
      */
@@ -41,7 +46,7 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Sesión iniciada correctamente.',
-            'user'    => $this->formatUser($user),
+            'user'    => $this->formatUser($user, true),
             'token'   => $token,
         ]);
     }
@@ -81,7 +86,7 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Usuario registrado correctamente.',
-            'user'    => $this->formatUser($user),
+            'user'    => $this->formatUser($user, true),
             'token'   => $token,
         ], 201);
     }
@@ -104,7 +109,7 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         return response()->json([
-            'user' => $this->formatUser($request->user()),
+            'user' => $this->formatUser($request->user(), true),
         ]);
     }
 
@@ -121,9 +126,9 @@ class AuthController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────
-    private function formatUser(User $user): array
+    private function formatUser(User $user, bool $incluirNotificaciones = false): array
     {
-        return [
+        $data = [
             'id'         => $user->id,
             'name'       => $user->name,
             'email'      => $user->email,
@@ -132,5 +137,11 @@ class AuthController extends Controller
             'role_label' => $user->role?->name ?? 'Desconocido',
             'created_at' => $user->created_at?->toDateString(),
         ];
+
+        if ($incluirNotificaciones) {
+            $data['notificaciones_habilitadas'] = $this->notificacionService->tiposHabilitadosParaUsuario($user);
+        }
+
+        return $data;
     }
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Sidebar from '@/components/Sidebar'
 import Header from '@/components/Header'
+import NotificationEntityModalHost from '@/components/NotificationEntityModalHost'
 import { getStoredUser, fetchMe, type User } from '@/lib/auth'
 
 export default function DashboardLayout({
@@ -17,6 +18,26 @@ export default function DashboardLayout({
     // Cargar usuario desde localStorage primero (instantáneo)
     const stored = getStoredUser()
     if (stored) setUser(stored)
+
+    // Refrescar datos del usuario (incluye notificaciones_habilitadas) desde la API
+    let active = true
+    fetchMe()
+      .then((freshUser) => {
+        if (!active) return
+        setUser(freshUser)
+        try {
+          localStorage.setItem('auth_user', JSON.stringify(freshUser))
+        } catch {
+          // Ignorar errores de almacenamiento
+        }
+      })
+      .catch(() => {
+        // Si falla momentáneamente, conservar el usuario almacenado
+      })
+
+    return () => {
+      active = false
+    }
   }, [])
 
   return (
@@ -35,6 +56,7 @@ export default function DashboardLayout({
           {children}
         </main>
       </div>
+      <NotificationEntityModalHost user={user} />
     </div>
   )
 }

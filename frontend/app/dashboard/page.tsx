@@ -380,53 +380,48 @@ export default function DashboardPage() {
     }
   })
 
-  // Cálculos de cobros y totales acumulados
-  const totalCobrado = scopedPedidos.reduce((sum, p) => {
-    const paidAmount = p.pagos
-      ? p.pagos.filter(pago => pago.estado === 'pagado').reduce((s, pago) => s + Number(pago.monto), 0)
-      : (p.pago && p.pago.estado === 'pagado' ? Number(p.pago.monto) : 0)
-    return sum + paidAmount
-  }, 0)
-
-  const totalPorCobrar = scopedPedidos.reduce((sum, p) => {
-    const precio = Number(p.precio) || 0
-    const paidAmount = p.pagos
-      ? p.pagos.filter(pago => pago.estado === 'pagado').reduce((s, pago) => s + Number(pago.monto), 0)
-      : (p.pago && p.pago.estado === 'pagado' ? Number(p.pago.monto) : 0)
-    const pending = Math.max(0, precio - paidAmount)
-    return sum + pending
-  }, 0)
-
   // Usuarios con rol de Vendedor
   const vendedores = users.filter((u) => u.role === 'vendedor')
   const isAdmin = currentUser?.role === 'admin'
 
-  // Filtro de fecha de comisión visible si es vendedor o si Admin/Supervisor ha seleccionado un vendedor
-  const showDateFilter = isVendedor || !!selectedVendedorId
+  // Comisión activa si es vendedor o si Admin/Supervisor ha seleccionado un vendedor
+  const showCommission = isVendedor || !!selectedVendedorId
 
-  // Cobros del Mes/Año seleccionado: vienen calculados de GET /api/metricas/cobros
-  // (pagos recibidos en el período + pedidos creados en el período, para el vendedor elegido o todos)
-  const adminTotalValorPedidos = metricas?.total_pedidos ?? 0
-  const adminTotalCobrado = metricas?.cobrado ?? 0
-  const adminTotalPorCobrar = metricas?.por_cobrar ?? 0
-  // Para la comisión: lo cobrado en el período por el vendedor (el back ya filtra por vendedor)
-  const totalCobradoMes = showDateFilter ? adminTotalCobrado : 0
+  // Métricas del Mes/Año seleccionado desde GET /api/metricas/cobros
+  // (cohorte de pedidos activos de venta creados en el período: total_pedidos = cobrado + por_cobrar)
+  const totalValorPedidos = metricas?.total_pedidos ?? 0
+  const totalCobradoPeriodo = metricas?.cobrado ?? 0
+  const totalPorCobrarPeriodo = metricas?.por_cobrar ?? 0
 
-  // Escala: hasta 39M → 2% · 40M a 50M → 3% · 51M en adelante → 4%
-  const getCommissionRate = (totalAcumulado: number): number => {
-    if (totalAcumulado >= 51_000_000) return 0.04
-    if (totalAcumulado >= 40_000_000) return 0.03
+  // Escala evaluada sobre total_pedidos: hasta 39M → 2% · 40M a 50M → 3% · 51M en adelante → 4%
+  const getCommissionRate = (totalPedidos: number): number => {
+    if (totalPedidos >= 51_000_000) return 0.04
+    if (totalPedidos >= 40_000_000) return 0.03
     return 0.02
   }
 
-  // El porcentaje lo define el total acumulado del período (plata cobrada + plata por cobrar),
-  // pero la comisión se paga solo sobre lo cobrado
-  const totalAcumuladoComision = adminTotalCobrado + adminTotalPorCobrar
-  const commissionRate = getCommissionRate(totalAcumuladoComision)
-  const comisionPercentageText = `${(commissionRate * 100).toFixed(0)}%`
-  const comisionMes = showDateFilter ? totalCobradoMes * commissionRate : 0
+  // Usar objeto comision del backend con fallback defensivo si algún campo faltara
+  const fallbackRate = showCommission ? getCommissionRate(totalValorPedidos) : 0
+  const comisionData = metricas?.comision
+  const comisionPorcentaje = showCommission
+    ? (comisionData?.porcentaje ?? Math.round(fallbackRate * 100))
+    : 0
+  const comisionPercentageText = `${comisionPorcentaje}%`
+  const comisionSobreCobrado = showCommission
+    ? (comisionData?.sobre_cobrado ?? Number((totalCobradoPeriodo * fallbackRate).toFixed(2)))
+    : 0
+  const comisionSobrePorCobrar = showCommission
+    ? (comisionData?.sobre_por_cobrar ?? Number((totalPorCobrarPeriodo * fallbackRate).toFixed(2)))
+    : 0
+  const comisionSobreTotal = showCommission
+    ? (comisionData?.sobre_total ?? Number((totalValorPedidos * fallbackRate).toFixed(2)))
+    : 0
 
   const selectedVendedorName = selectedVendedorId ? vendedores.find(v => v.id === Number(selectedVendedorId))?.name : null
+  const selectedMonthLabel = monthsList.find(m => m.value === selectedCommissionMonth)?.label || 'el mes'
+  const periodLabel = selectedCommissionMonth === 0
+    ? `Todos los meses de ${selectedCommissionYear}`
+    : `${selectedMonthLabel} ${selectedCommissionYear}`
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('es-AR', {
@@ -545,90 +540,92 @@ export default function DashboardPage() {
           />
         )}
 
-        {/* Tarjetas de Métricas de Cobros y Comisiones (Ocultas para rol Diseñadora y Encargado) */}
+        {/* Tarjetas de Métricas de Cobros y Comisiones (Unificadas para Admin, Vendedor y Supervisor; ocultas para Diseñadora y Encargado) */}
         {!isEncargado && !isDisenadora && (
-          isAdmin ? (
-            /* VISTA DE 3 CAJAS REDISEÑADAS PARA EL ROL ADMIN CON GRID ADAPTATIVO POR RESOLUCIÓN */
-            <div className="grid grid-cols-1 min-[718px]:grid-cols-2 min-[1501px]:grid-cols-3 gap-6">
-              {/* CAJA 1: Valor Total de Pedidos (Fila 1 Col 1 en 718px-1500px, Col 1 en >1500px) */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-blue-950/40 to-slate-900 border border-blue-500/20 rounded-2xl p-6 shadow-xl flex flex-col justify-between hover:border-blue-500/40 transition duration-300 min-[718px]:col-span-1 min-[718px]:order-1 min-[1501px]:col-span-1 min-[1501px]:order-1">
-                <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-blue-500/10 rounded-full blur-xl pointer-events-none"></div>
-                <div>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none shrink-0">
-                        📊
-                      </div>
-                      <div>
-                        <span className="block text-xs font-semibold text-blue-400 uppercase tracking-wider">Valor Total Pedidos</span>
-                        <span className="block text-[10px] text-slate-400">Total acumulado del periodo</span>
-                      </div>
+          <div className="grid grid-cols-1 min-[718px]:grid-cols-2 min-[1501px]:grid-cols-3 gap-6">
+            {/* CAJA 1: Valor Total de Pedidos (Fila 1 Col 1 en 718px-1500px, Col 1 en >1500px) */}
+            <div className="relative overflow-hidden bg-gradient-to-br from-blue-950/40 to-slate-900 border border-blue-500/20 rounded-2xl p-6 shadow-xl flex flex-col justify-between hover:border-blue-500/40 transition duration-300 min-[718px]:col-span-1 min-[718px]:order-1 min-[1501px]:col-span-1 min-[1501px]:order-1">
+              <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-blue-500/10 rounded-full blur-xl pointer-events-none"></div>
+              <div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none shrink-0">
+                      📊
                     </div>
-
-                    {/* Selectores de Mes y Año */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <select
-                        value={selectedCommissionMonth}
-                        onChange={(e) => setSelectedCommissionMonth(Number(e.target.value))}
-                        className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer capitalize"
-                      >
-                        {monthsList.map((m) => (
-                          <option key={m.value} value={m.value}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-
-                      <select
-                        value={selectedCommissionYear}
-                        onChange={(e) => setSelectedCommissionYear(Number(e.target.value))}
-                        className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer"
-                      >
-                        {yearsList.map((yr) => (
-                          <option key={yr} value={yr}>
-                            {yr}
-                          </option>
-                        ))}
-                      </select>
+                    <div>
+                      <span className="block text-xs font-semibold text-blue-400 uppercase tracking-wider">Valor Total Pedidos</span>
+                      <span className="block text-[10px] text-slate-400">Pedidos creados en el período</span>
                     </div>
                   </div>
-                </div>
 
-                <div>
-                  <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
-                    {loadingMetricas ? 'Cargando...' : formatCurrency(adminTotalValorPedidos)}
-                  </span>
-                  <span className="block text-[11px] text-slate-400 mt-1.5 truncate">
-                    {selectedVendedorName
-                      ? `Pedidos de ${selectedVendedorName} ${selectedCommissionMonth === 0 ? '(Todos los meses)' : `en ${monthsList.find(m => m.value === selectedCommissionMonth)?.label} ${selectedCommissionYear}`}`
-                      : (selectedCommissionMonth === 0
-                        ? `Suma total de ${metricas?.cantidad_pedidos ?? 0} pedidos registrados`
-                        : `Suma total de pedidos en ${monthsList.find(m => m.value === selectedCommissionMonth)?.label} ${selectedCommissionYear}`)}
-                  </span>
+                  {/* Selectores de Mes y Año */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <select
+                      value={selectedCommissionMonth}
+                      onChange={(e) => setSelectedCommissionMonth(Number(e.target.value))}
+                      className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer capitalize"
+                    >
+                      {monthsList.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={selectedCommissionYear}
+                      onChange={(e) => setSelectedCommissionYear(Number(e.target.value))}
+                      className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer"
+                    >
+                      {yearsList.map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
-              {/* CAJA 3: Comisión Variable (Fila 1 Col 2 en 718px-1500px, Col 3 en >1500px) */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-blue-950/40 to-slate-900 border border-blue-500/20 rounded-2xl p-6 shadow-xl flex flex-col justify-between hover:border-blue-500/40 transition duration-300 min-[718px]:col-span-1 min-[718px]:order-2 min-[1501px]:col-span-1 min-[1501px]:order-3">
-                <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-blue-500/10 rounded-full blur-xl pointer-events-none"></div>
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none">
-                        💼
-                      </div>
-                      <div>
-                        <span className="block text-xs font-semibold text-blue-400 uppercase tracking-wider">
-                          Comisión ({comisionPercentageText})
-                        </span>
-                        <span className="block text-[10px] text-slate-400">
-                          Escala s/ total acumulado: 0-39M (2%) • 40-50M (3%) • 51M+ (4%)
-                        </span>
-                      </div>
+              <div>
+                <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
+                  {loadingMetricas ? 'Cargando...' : formatCurrency(totalValorPedidos)}
+                </span>
+                <span className="block text-[11px] text-slate-400 mt-1.5 truncate">
+                  {isVendedor
+                    ? `Pedidos de ${currentUser?.name || 'vendedor'} en ${periodLabel}`
+                    : selectedVendedorName
+                      ? `Pedidos de ${selectedVendedorName} en ${periodLabel}`
+                      : `Pedidos de todos en ${periodLabel}`}
+                  {!loadingMetricas && metricas?.cantidad_pedidos !== undefined
+                    ? ` (${metricas.cantidad_pedidos})`
+                    : ''}
+                </span>
+              </div>
+            </div>
+
+            {/* CAJA 3: Comisión Variable (Fila 1 Col 2 en 718px-1500px, Col 3 en >1500px) */}
+            <div className="relative overflow-hidden bg-gradient-to-br from-blue-950/40 to-slate-900 border border-blue-500/20 rounded-2xl p-6 shadow-xl flex flex-col justify-between hover:border-blue-500/40 transition duration-300 min-[718px]:col-span-1 min-[718px]:order-2 min-[1501px]:col-span-1 min-[1501px]:order-3">
+              <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-blue-500/10 rounded-full blur-xl pointer-events-none"></div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none shrink-0">
+                      💼
+                    </div>
+                    <div>
+                      <span className="block text-xs font-semibold text-blue-400 uppercase tracking-wider">
+                        {showCommission ? `Comisión (${comisionPercentageText})` : 'Comisión'}
+                      </span>
+                      <span className="block text-[10px] text-slate-400">
+                        Escala s/ total pedidos del período: 0-39M (2%) · 40-50M (3%) · 51M+ (4%)
+                      </span>
                     </div>
                   </div>
+                </div>
 
-                  {/* Selector de Vendedor para Admin / Supervisor */}
+                {/* Selector de Vendedor para Admin / Supervisor */}
+                {!isVendedor && (
                   <div className="mb-3">
                     <select
                       value={selectedVendedorId}
@@ -643,171 +640,98 @@ export default function DashboardPage() {
                       ))}
                     </select>
                   </div>
-                </div>
-
-                <div>
-                  <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
-                    {loadingPedidos ? 'Cargando...' : formatCurrency(comisionMes)}
-                  </span>
-                  <span className="block text-[11px] text-slate-400 mt-1.5 truncate">
-                    {selectedVendedorId
-                      ? `${comisionPercentageText} de ${formatCurrency(totalCobradoMes)} cobrados ${selectedCommissionMonth === 0 ? '(Todos los meses)' : `en ${monthsList.find(m => m.value === selectedCommissionMonth)?.label || 'el mes'} ${selectedCommissionYear}`}`
-                      : 'Seleccione un vendedor para calcular su comisión'}
-                  </span>
-                </div>
+                )}
               </div>
 
-              {/* CAJA 2: Plata Cobrada y Plata por Cobrar (Fila 2 Spans 2 Cols en 718px-1500px, Col 2 en >1500px) */}
-              <div className="relative overflow-hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between gap-3 hover:border-slate-700 transition duration-300 min-[718px]:col-span-2 min-[718px]:order-3 min-[1501px]:col-span-1 min-[1501px]:order-2">
-                <div className="grid grid-cols-1 min-[718px]:grid-cols-2 min-[1501px]:grid-cols-1 gap-3 h-full">
-                  {/* Fila/Columna 1: Plata Cobrada (Verde Esmeralda) */}
-                  <div className="bg-gradient-to-r from-emerald-950/50 to-slate-950/60 border border-emerald-500/25 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-inner">
-                    <div className="flex items-center gap-3">
-                      <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xl shadow-inner select-none shrink-0">
-                        💵
-                      </div>
-                      <div>
-                        <span className="block text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Plata Cobrada</span>
-                        <span className="block text-xl font-black text-white font-mono leading-tight">
-                          {loadingMetricas ? 'Cargando...' : formatCurrency(adminTotalCobrado)}
-                        </span>
-                      </div>
-                    </div>
-                    <span className="text-[10px] text-emerald-500/80 font-medium hidden sm:inline-block">Pagos acumulados</span>
+              {showCommission ? (
+                <div className="space-y-2.5">
+                  {/* Protagonista principal: Comisión a pagar (sobre lo cobrado) */}
+                  <div className="bg-gradient-to-r from-emerald-950/45 to-slate-950/60 border border-emerald-500/25 rounded-xl px-3.5 py-2.5">
+                    <span className="block text-[10px] font-bold text-emerald-400 uppercase tracking-wider">
+                      A pagar (sobre cobrado)
+                    </span>
+                    <span className="block text-2xl md:text-3xl font-black text-emerald-400 mt-0.5 font-mono leading-tight">
+                      {loadingMetricas ? 'Cargando...' : formatCurrency(comisionSobreCobrado)}
+                    </span>
+                    <span className="block text-[11px] text-slate-400 mt-0.5 truncate">
+                      {`${comisionPercentageText} de ${formatCurrency(totalCobradoPeriodo)} cobrados`}
+                    </span>
                   </div>
 
-                  {/* Fila/Columna 2: Plata por Cobrar (Amarillo / Ámbar) */}
-                  <div className="bg-gradient-to-r from-amber-950/40 to-slate-950/60 border border-amber-500/25 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-inner">
-                    <div className="flex items-center gap-3">
-                      <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xl shadow-inner select-none shrink-0">
-                        ⏳
-                      </div>
-                      <div>
-                        <span className="block text-[10px] font-bold text-amber-400 uppercase tracking-wider">Plata por Cobrar</span>
-                        <span className="block text-xl font-black text-white font-mono leading-tight">
-                          {loadingMetricas ? 'Cargando...' : formatCurrency(adminTotalPorCobrar)}
-                        </span>
-                      </div>
+                  {/* Desglose secundario: Sobre total pedidos y Por cobrar */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-blue-300 uppercase tracking-wider truncate">
+                        Sobre total pedidos ({comisionPercentageText})
+                      </span>
+                      <span className="block text-sm font-extrabold text-white font-mono mt-0.5">
+                        {loadingMetricas ? 'Cargando...' : formatCurrency(comisionSobreTotal)}
+                      </span>
                     </div>
-                    <span className="text-[10px] text-amber-500/80 font-medium hidden sm:inline-block">Saldos pendientes</span>
+
+                    <div className="bg-amber-950/30 border border-amber-500/25 rounded-lg px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-amber-400 uppercase tracking-wider truncate">
+                        Por cobrar ({comisionPercentageText})
+                      </span>
+                      <span className="block text-sm font-extrabold text-amber-300 font-mono mt-0.5">
+                        {loadingMetricas ? 'Cargando...' : formatCurrency(comisionSobrePorCobrar)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
+                    {loadingMetricas ? 'Cargando...' : formatCurrency(0)}
+                  </span>
+                  <span className="block text-[11px] text-slate-400 mt-1.5 truncate">
+                    Seleccione un vendedor para calcular su comisión
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* CAJA 2: Plata Cobrada y Plata por Cobrar (Fila 2 Spans 2 Cols en 718px-1500px, Col 2 en >1500px) */}
+            <div className="relative overflow-hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between gap-3 hover:border-slate-700 transition duration-300 min-[718px]:col-span-2 min-[718px]:order-3 min-[1501px]:col-span-1 min-[1501px]:order-2">
+              <div className="grid grid-cols-1 min-[718px]:grid-cols-2 min-[1501px]:grid-cols-1 gap-3 h-full">
+                {/* Fila/Columna 1: Plata Cobrada (Verde Esmeralda) */}
+                <div className="bg-gradient-to-r from-emerald-950/50 to-slate-950/60 border border-emerald-500/25 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-inner">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xl shadow-inner select-none shrink-0">
+                      💵
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Plata Cobrada</span>
+                      <span className="block text-xl font-black text-white font-mono leading-tight">
+                        {loadingMetricas ? 'Cargando...' : formatCurrency(totalCobradoPeriodo)}
+                      </span>
+                      <span className="block text-[10px] text-emerald-400/80 font-medium mt-0.5 truncate">
+                        {`Cobrado de pedidos de ${periodLabel}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fila/Columna 2: Plata por Cobrar (Amarillo / Ámbar) */}
+                <div className="bg-gradient-to-r from-amber-950/40 to-slate-950/60 border border-amber-500/25 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-inner">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xl shadow-inner select-none shrink-0">
+                      ⏳
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold text-amber-400 uppercase tracking-wider">Plata por Cobrar</span>
+                      <span className="block text-xl font-black text-white font-mono leading-tight">
+                        {loadingMetricas ? 'Cargando...' : formatCurrency(totalPorCobrarPeriodo)}
+                      </span>
+                      <span className="block text-[10px] text-amber-400/80 font-medium mt-0.5 truncate">
+                        {`Saldo pendiente de pedidos de ${periodLabel}`}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          ) : (
-            /* VISTA ORIGINAL PARA VENDEDORES Y OTROS ROLES */
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* Plata Cobrada */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-emerald-950/40 to-slate-900 border border-emerald-500/20 rounded-2xl p-6 shadow-xl flex items-center gap-5 hover:border-emerald-500/40 transition duration-300">
-                <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-emerald-500/10 rounded-full blur-xl pointer-events-none"></div>
-                <div className="flex items-center justify-center w-14 h-14 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-3xl shadow-inner select-none">
-                  💵
-                </div>
-                <div>
-                  <span className="block text-xs font-semibold text-emerald-400 uppercase tracking-widest">Plata Cobrada</span>
-                  <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
-                    {loadingPedidos ? 'Cargando...' : formatCurrency(totalCobrado)}
-                  </span>
-                  <span className="block text-xs text-slate-500 mt-1.5">Pagos exitosos acumulados</span>
-                </div>
-              </div>
-
-              {/* Plata por Cobrar */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-amber-950/30 to-slate-900 border border-amber-500/20 rounded-2xl p-6 shadow-xl flex items-center gap-5 hover:border-amber-500/40 transition duration-300">
-                <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-amber-500/10 rounded-full blur-xl pointer-events-none"></div>
-                <div className="flex items-center justify-center w-14 h-14 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-3xl shadow-inner select-none">
-                  ⏳
-                </div>
-                <div>
-                  <span className="block text-xs font-semibold text-amber-400 uppercase tracking-widest">Plata por Cobrar</span>
-                  <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
-                    {loadingPedidos ? 'Cargando...' : formatCurrency(totalPorCobrar)}
-                  </span>
-                  <span className="block text-xs text-slate-500 mt-1.5">Saldos pendientes de cobro</span>
-                </div>
-              </div>
-
-              {/* Caja de Comisión (2% del mes) */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-blue-950/40 to-slate-900 border border-blue-500/20 rounded-2xl p-6 shadow-xl flex flex-col justify-between hover:border-blue-500/40 transition duration-300">
-                <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-blue-500/10 rounded-full blur-xl pointer-events-none"></div>
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xl shadow-inner select-none">
-                        💼
-                      </div>
-                      <div>
-                        <span className="block text-xs font-semibold text-blue-400 uppercase tracking-wider">
-                          Comisión ({comisionPercentageText})
-                        </span>
-                        <span className="block text-[10px] text-slate-400">
-                          Escala s/ total acumulado: 0-39M (2%) • 40-50M (3%) • 51M+ (4%)
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Selectores de Mes y Año */}
-                    {showDateFilter && (
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          value={selectedCommissionMonth}
-                          onChange={(e) => setSelectedCommissionMonth(Number(e.target.value))}
-                          className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer capitalize"
-                        >
-                          {monthsList.map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          value={selectedCommissionYear}
-                          onChange={(e) => setSelectedCommissionYear(Number(e.target.value))}
-                          className="bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none transition cursor-pointer"
-                        >
-                          {yearsList.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Selector de Vendedor para Admin / Supervisor */}
-                  {!isVendedor && (
-                    <div className="mb-3">
-                      <select
-                        value={selectedVendedorId}
-                        onChange={(e) => setSelectedVendedorId(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none transition cursor-pointer font-medium"
-                      >
-                        <option value="">-- Seleccionar Vendedor --</option>
-                        {vendedores.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            👤 {v.name} ({v.email})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <span className="block text-2xl md:text-3xl font-black text-white mt-1 font-mono">
-                    {loadingPedidos ? 'Cargando...' : formatCurrency(comisionMes)}
-                  </span>
-                  <span className="block text-[11px] text-slate-400 mt-1.5 truncate">
-                    {showDateFilter
-                      ? `${comisionPercentageText} de ${formatCurrency(totalCobradoMes)} cobrados ${selectedCommissionMonth === 0 ? '(Todos los meses)' : `en ${monthsList.find(m => m.value === selectedCommissionMonth)?.label || 'el mes'} ${selectedCommissionYear}`}`
-                      : 'Seleccione un vendedor para calcular su comisión'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )
+          </div>
         )}
 
         {/* Grid de Tablas: Pedidos Actuales + Completados por Cobrar */}
