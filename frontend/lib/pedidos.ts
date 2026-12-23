@@ -388,10 +388,14 @@ export async function createPedidoComentario(
   pedidoId: number,
   cuerpo: string,
   imagenes: File[] = [],
+  mencionados?: number[],
 ): Promise<ComentarioPedido & { imagenes: OrderImage[] }> {
   const form = new FormData()
   if (cuerpo.trim()) form.append('cuerpo', cuerpo.trim())
   imagenes.forEach((file) => form.append('imagenes[]', file))
+  if (mencionados && mencionados.length > 0) {
+    Array.from(new Set(mencionados)).forEach((id) => form.append('mencionados[]', String(id)))
+  }
   const { data } = await api.post<{ status: string; data: ComentarioPedido & { imagenes: OrderImage[] } }>(
     `/pedidos/${pedidoId}/comentarios`,
     form,
@@ -404,10 +408,15 @@ export async function updatePedidoComentario(
   pedidoId: number,
   comentarioId: number,
   cuerpo: string,
+  mencionados?: number[],
 ): Promise<Pick<ComentarioPedido, 'id' | 'cuerpo' | 'updated_at'>> {
+  const payload: { cuerpo: string; mencionados?: number[] } = { cuerpo }
+  if (mencionados && mencionados.length > 0) {
+    payload.mencionados = Array.from(new Set(mencionados))
+  }
   const { data } = await api.patch<{ status: string; data: Pick<ComentarioPedido, 'id' | 'cuerpo' | 'updated_at'> }>(
     `/pedidos/${pedidoId}/comentarios/${comentarioId}`,
-    { cuerpo },
+    payload,
   )
   return data.data
 }

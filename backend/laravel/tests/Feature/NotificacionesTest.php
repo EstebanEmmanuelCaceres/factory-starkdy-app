@@ -74,6 +74,12 @@ class NotificacionesTest extends TestCase
         $notif = Notificacion::first();
         $this->assertSame(Notificacion::TIPO_PEDIDO_CREADO, $notif->tipo);
         $this->assertSame($this->vendedor->id, $notif->actor_id);
+        $this->assertSame('Nuevo pedido Acme SRL', $notif->titulo);
+        $this->assertStringContainsString('Acme SRL', $notif->mensaje);
+        $this->assertStringNotContainsString('PD-NOTIF-1', $notif->titulo);
+        $this->assertStringNotContainsString('PD-NOTIF-1', $notif->mensaje);
+        $this->assertSame('Acme SRL', $notif->metadata['empresa_nombre'] ?? null);
+        $this->assertSame('PD-NOTIF-1', $notif->metadata['pedido_codigo'] ?? null);
 
         // Ambos admins la reciben; el vendedor no
         $this->actingAs($this->adminA)
@@ -154,6 +160,13 @@ class NotificacionesTest extends TestCase
             ->assertCreated();
 
         $this->assertSame(1, Notificacion::where('tipo', Notificacion::TIPO_COBRO_REGISTRADO)->count());
+        $notifCobro = Notificacion::where('tipo', Notificacion::TIPO_COBRO_REGISTRADO)->first();
+        $this->assertSame('Nuevo cobro en Acme SRL', $notifCobro->titulo);
+        $this->assertStringContainsString('Acme SRL', $notifCobro->mensaje);
+        $this->assertStringNotContainsString('PD-NOTIF-3', $notifCobro->titulo);
+        $this->assertStringNotContainsString('PD-NOTIF-3', $notifCobro->mensaje);
+        $this->assertSame('Acme SRL', $notifCobro->metadata['empresa_nombre'] ?? null);
+        $this->assertSame('PD-NOTIF-3', $notifCobro->metadata['pedido_codigo'] ?? null);
 
         $this->actingAs($this->adminA)
             ->getJson('/api/notificaciones/no-leidas')
@@ -208,6 +221,10 @@ class NotificacionesTest extends TestCase
         $importer->importar($ordenPagada);
         $this->assertSame(3, Notificacion::count());
         $this->assertSame(1, Notificacion::where('tipo', Notificacion::TIPO_COBRO_REGISTRADO)->count());
+        $notifCobroTn = Notificacion::where('tipo', Notificacion::TIPO_COBRO_REGISTRADO)->first();
+        $this->assertSame('Nuevo cobro en Cliente TN 2', $notifCobroTn->titulo);
+        $this->assertStringContainsString('Cliente TN 2', $notifCobroTn->mensaje);
+        $this->assertSame('Cliente TN 2', $notifCobroTn->metadata['empresa_nombre'] ?? null);
 
         // Reintento duplicado del webhook paid -> NO genera otra notificación
         $importer->importar($ordenPagada);
@@ -319,7 +336,7 @@ class NotificacionesTest extends TestCase
         $resp = $this->actingAs($this->adminA)
             ->getJson('/api/admin/notificaciones/configuracion')
             ->assertOk()
-            ->assertJsonCount(2, 'data.tipos');
+            ->assertJsonCount(5, 'data.tipos');
 
         $usuarios = collect($resp->json('data.usuarios'))->keyBy('id');
         $this->assertTrue($usuarios[$this->adminA->id]['config'][Notificacion::TIPO_PEDIDO_CREADO]);
@@ -354,11 +371,12 @@ class NotificacionesTest extends TestCase
             ->assertJsonPath('data.config.pedido_creado', true)
             ->assertJsonPath('data.config.cobro_registrado', false);
 
-        // /auth/me refleja notificaciones_habilitadas
-        $this->actingAs($this->vendedor)
+        // /auth/me refleja notificaciones_habilitadas (incluye el override pedido_creado + defaults del rol vendedor)
+        $meHabilitadas = $this->actingAs($this->vendedor)
             ->getJson('/api/auth/me')
             ->assertOk()
-            ->assertJsonPath('user.notificaciones_habilitadas', [Notificacion::TIPO_PEDIDO_CREADO]);
+            ->json('user.notificaciones_habilitadas');
+        $this->assertContains(Notificacion::TIPO_PEDIDO_CREADO, $meHabilitadas);
 
         // Admin A crea un pedido -> vendedor y adminB lo reciben
         $pedidoResp = $this->actingAs($this->adminA)
@@ -382,13 +400,13 @@ class NotificacionesTest extends TestCase
             ])
             ->assertCreated();
 
-        $this->actingAs($this->vendedor)
+        $respVendedor = $this->actingAs($this->vendedor)
             ->getJson('/api/notificaciones')
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.tipo', Notificacion::TIPO_PEDIDO_CREADO)
-            ->assertJsonPath('meta.no_leidas', 1)
-            ->assertJsonPath('meta.tipos_habilitados', [Notificacion::TIPO_PEDIDO_CREADO]);
+            ->assertJsonPath('meta.no_leidas', 1);
+        $this->assertContains(Notificacion::TIPO_PEDIDO_CREADO, $respVendedor->json('meta.tipos_habilitados'));
 
         $this->actingAs($this->adminB)
             ->getJson('/api/notificaciones')
@@ -404,18 +422,18 @@ class NotificacionesTest extends TestCase
             ])
             ->assertOk();
 
-        $this->actingAs($this->vendedor)
+        $respVendedorDeshab = $this->actingAs($this->vendedor)
             ->getJson('/api/notificaciones')
             ->assertOk()
             ->assertJsonCount(0, 'data')
-            ->assertJsonPath('meta.no_leidas', 0)
-            ->assertJsonPath('meta.tipos_habilitados', []);
+            ->assertJsonPath('meta.no_leidas', 0);
+        $this->assertNotContains(Notificacion::TIPO_PEDIDO_CREADO, $respVendedorDeshab->json('meta.tipos_habilitados'));
 
-        $this->actingAs($this->vendedor)
+        $respNoLeidasDeshab = $this->actingAs($this->vendedor)
             ->getJson('/api/notificaciones/no-leidas')
             ->assertOk()
-            ->assertJsonPath('data.no_leidas', 0)
-            ->assertJsonPath('data.tipos_habilitados', []);
+            ->assertJsonPath('data.no_leidas', 0);
+        $this->assertNotContains(Notificacion::TIPO_PEDIDO_CREADO, $respNoLeidasDeshab->json('data.tipos_habilitados'));
     }
 
     public function test_metadata_notificaciones_y_endpoint_detalle_cobro_para_modales(): void
@@ -475,5 +493,33 @@ class NotificacionesTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id', $cobroId)
             ->assertJsonPath('data.pedido.codigo', 'PD-MODAL-1');
+    }
+
+    public function test_notificaciones_usan_fallback_de_nombre_cliente_cuando_nombre_empresa_esta_vacio(): void
+    {
+        $clienteSinEmpresa = Cliente::create([
+            'nombre_cliente' => 'Maria Gomez',
+            'nombre_empresa' => '',
+            'telefono' => '1199887766',
+        ]);
+
+        $this->actingAs($this->vendedor)
+            ->postJson('/api/pedidos', [
+                'cliente_id' => $clienteSinEmpresa->id,
+                'codigo' => 'PD-FALLBACK-1',
+                'prioridad' => 'normal',
+                'fecha_entrega' => now()->addDays(6)->toDateString(),
+                'precio' => 70000,
+            ])
+            ->assertCreated();
+
+        $notif = Notificacion::where('tipo', Notificacion::TIPO_PEDIDO_CREADO)->latest('id')->first();
+        $this->assertNotNull($notif);
+        $this->assertSame('Nuevo pedido Maria Gomez', $notif->titulo);
+        $this->assertStringContainsString('Maria Gomez', $notif->mensaje);
+        $this->assertStringNotContainsString('PD-FALLBACK-1', $notif->titulo);
+        $this->assertStringNotContainsString('PD-FALLBACK-1', $notif->mensaje);
+        $this->assertSame('Maria Gomez', $notif->metadata['empresa_nombre'] ?? null);
+        $this->assertSame('PD-FALLBACK-1', $notif->metadata['pedido_codigo'] ?? null);
     }
 }

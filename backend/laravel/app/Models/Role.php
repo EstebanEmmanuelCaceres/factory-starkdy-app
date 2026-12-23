@@ -22,4 +22,12 @@ class Role extends Model
     {
         return $this->hasMany(User::class);
     }
+
+    /**
+     * Configuración de tipos de notificaciones habilitados/deshabilitados por defecto para este rol.
+     */
+    public function notificacionConfigs(): HasMany
+    {
+        return $this->hasMany(NotificacionRoleConfig::class, 'role_id');
+    }
 }

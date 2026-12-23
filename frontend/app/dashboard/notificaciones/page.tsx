@@ -8,6 +8,7 @@ import {
   emitOpenNotificacionEntity,
   fetchNotificaciones,
   formatTiempoRelativo,
+  getNotificacionTipoUi,
   marcarNotificacionLeida,
   marcarTodasNotificacionesLeidas,
   NOTIFICACIONES_UPDATED_EVENT,
@@ -167,7 +168,7 @@ function NotificacionesContent() {
                 : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
             }`}
           >
-            Configuración por usuario
+            Configuración por rol y usuario
           </button>
         </div>
       )}
@@ -249,7 +250,7 @@ function NotificacionesContent() {
           ) : (
             <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden divide-y divide-slate-800/80 shadow-md">
               {items.map((item) => {
-                const isCobro = item.tipo === 'cobro_registrado' || item.entidad_tipo === 'pago'
+                const ui = getNotificacionTipoUi(item.tipo, item.entidad_tipo)
                 const origenTN = item.metadata?.origen === 'tiendanube'
 
                 return (
@@ -270,13 +271,10 @@ function NotificacionesContent() {
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span
-                        className={`mt-0.5 w-9 h-9 rounded-lg flex items-center justify-center text-base shrink-0 border ${
-                          isCobro
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                            : 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-                        }`}
+                        className={`mt-0.5 w-9 h-9 rounded-lg flex items-center justify-center text-base shrink-0 border ${ui.iconContainerClass}`}
+                        title={ui.label}
                       >
-                        {isCobro ? '💵' : '📦'}
+                        {ui.icon}
                       </span>
 
                       <div className="min-w-0">
@@ -287,6 +285,11 @@ function NotificacionesContent() {
                           <h3 className={`text-sm ${!item.leida ? 'font-bold text-white' : 'font-semibold text-slate-300'}`}>
                             {item.titulo}
                           </h3>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${ui.badgeClass}`}
+                          >
+                            {ui.label}
+                          </span>
                           {origenTN && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
                               Tiendanube
@@ -318,7 +321,7 @@ function NotificacionesContent() {
                         onClick={() => handleAbrirDetalle(item)}
                         className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-400 hover:text-blue-300 bg-slate-800/80 hover:bg-slate-800 transition"
                       >
-                        {isCobro ? 'Ver cobro' : 'Ver pedido'}
+                        {ui.actionLabel}
                       </button>
                     </div>
                   </div>

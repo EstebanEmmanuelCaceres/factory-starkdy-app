@@ -3,6 +3,7 @@
 namespace App\Repositories;
 
 use App\Models\Notificacion;
+use App\Models\NotificacionRoleConfig;
 use App\Models\NotificacionUserConfig;
 use App\Models\NotificacionUsuario;
 use App\Models\User;
@@ -10,42 +11,68 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Acceso a datos del módulo de notificaciones (`notificaciones`, `notificacion_usuarios`
- * y `notificacion_user_configs`).
+ * Acceso a datos del módulo de notificaciones (`notificaciones`, `notificacion_usuarios`,
+ * `notificacion_role_configs` y `notificacion_user_configs`).
  */
 class NotificacionRepository
 {
     /**
-     * IDs de usuarios que deben recibir un tipo de notificación según configuración por usuario
-     * y fallback por rol por defecto, excluyendo opcionalmente al actor.
+     * IDs de usuarios que deben recibir un tipo de notificación aplicando precedencia en 3 niveles:
+     * 1. Override individual en `notificacion_user_configs` (`user_id`, `tipo`).
+     * 2. Configuración por rol en `notificacion_role_configs` (`role_id`, `tipo`).
+     * 3. Fallback en código (`$rolesPorDefecto`).
      *
      * @param list<string> $rolesPorDefecto
+     * @param list<string>|null $soloRolesSlugs Si se indica, limita el universo a usuarios cuyo rol esté en la lista.
      * @return list<int>
      */
     public function obtenerDestinatariosParaTipo(
         string $tipo,
         array $rolesPorDefecto,
-        ?int $excluirUserId = null
+        ?int $excluirUserId = null,
+        ?array $soloRolesSlugs = null
     ): array {
         return User::query()
             ->when($excluirUserId !== null, fn ($q) => $q->where('users.id', '!=', $excluirUserId))
+            ->when(
+                $soloRolesSlugs !== null,
+                fn ($q) => $q->whereHas('role', fn ($r) => $r->whereIn('slug', $soloRolesSlugs))
+            )
             ->where(function ($q) use ($tipo, $rolesPorDefecto) {
+                // Nivel 1: override explícito de usuario habilitado
                 $q->whereHas('notificacionConfigs', function ($cfg) use ($tipo) {
                     $cfg->where('tipo', $tipo)->where('habilitado', true);
-                });
+                })->orWhere(function ($sinOverrideUsuario) use ($tipo, $rolesPorDefecto) {
+                    $sinOverrideUsuario
+                        ->whereDoesntHave('notificacionConfigs', fn ($cfg) => $cfg->where('tipo', $tipo))
+                        ->whereHas('role', function ($roleQuery) use ($tipo, $rolesPorDefecto) {
+                            $roleQuery->where(function ($r) use ($tipo, $rolesPorDefecto) {
+                                // Nivel 2: configuración de rol persistida = true
+                                $r->whereHas('notificacionConfigs', function ($cfg) use ($tipo) {
+                                    $cfg->where('tipo', $tipo)->where('habilitado', true);
+                                });
 
-                if (!empty($rolesPorDefecto)) {
-                    $q->orWhere(function ($fallback) use ($tipo, $rolesPorDefecto) {
-                        $fallback->whereHas('role', fn ($r) => $r->whereIn('slug', $rolesPorDefecto))
-                            ->whereDoesntHave('notificacionConfigs', function ($cfg) use ($tipo) {
-                                $cfg->where('tipo', $tipo)->where('habilitado', false);
+                                // Nivel 3: fallback en código cuando el rol no tiene fila en DB para ese tipo
+                                if (!empty($rolesPorDefecto)) {
+                                    $r->orWhere(function ($fallback) use ($tipo, $rolesPorDefecto) {
+                                        $fallback->whereIn('slug', $rolesPorDefecto)
+                                            ->whereDoesntHave('notificacionConfigs', fn ($cfg) => $cfg->where('tipo', $tipo));
+                                    });
+                                }
                             });
-                    });
-                }
+                        });
+                });
             })
             ->pluck('users.id')
             ->map(fn ($id) => (int) $id)
             ->all();
+    }
+
+    public function existeClaveUnica(string $claveUnica): bool
+    {
+        return Notificacion::query()
+            ->where('clave_unica', $claveUnica)
+            ->exists();
     }
 
     /**
@@ -187,6 +214,62 @@ class NotificacionRepository
     }
 
     /**
+     * Configuración persistida en DB para un rol.
+     *
+     * @return array<string, bool>
+     */
+    public function obtenerConfigsDeRol(int $roleId): array
+    {
+        return NotificacionRoleConfig::query()
+            ->where('role_id', $roleId)
+            ->pluck('habilitado', 'tipo')
+            ->map(fn ($v) => (bool) $v)
+            ->all();
+    }
+
+    /**
+     * Todas las configuraciones de rol agrupadas por role_id.
+     *
+     * @return array<int, array<string, bool>>
+     */
+    public function obtenerTodasLasConfigsPorRol(): array
+    {
+        $resultado = [];
+
+        $filas = NotificacionRoleConfig::query()
+            ->select(['role_id', 'tipo', 'habilitado'])
+            ->get();
+
+        foreach ($filas as $fila) {
+            $resultado[(int) $fila->role_id][(string) $fila->tipo] = (bool) $fila->habilitado;
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Guarda (upsert) los tipos configurados para un rol.
+     *
+     * @param array<string, bool> $configs
+     */
+    public function guardarConfigsRol(int $roleId, array $configs): void
+    {
+        DB::transaction(function () use ($roleId, $configs) {
+            foreach ($configs as $tipo => $habilitado) {
+                NotificacionRoleConfig::updateOrCreate(
+                    [
+                        'role_id' => $roleId,
+                        'tipo' => $tipo,
+                    ],
+                    [
+                        'habilitado' => (bool) $habilitado,
+                    ]
+                );
+            }
+        });
+    }
+
+    /**
      * Overrides explícitos de configuración de notificaciones para un usuario.
      *
      * @return array<string, bool>
@@ -221,24 +304,41 @@ class NotificacionRepository
     }
 
     /**
-     * Guarda (upsert) los tipos configurados para un usuario.
+     * Guarda (upsert) o elimina (cuando el valor es `null`) los overrides de un usuario.
      *
-     * @param array<string, bool> $configs
+     * @param array<string, bool|null> $configs
      */
     public function guardarConfigsUsuario(int $userId, array $configs): void
     {
         DB::transaction(function () use ($userId, $configs) {
             foreach ($configs as $tipo => $habilitado) {
-                NotificacionUserConfig::updateOrCreate(
-                    [
-                        'user_id' => $userId,
-                        'tipo' => $tipo,
-                    ],
-                    [
-                        'habilitado' => (bool) $habilitado,
-                    ]
-                );
+                if ($habilitado === null) {
+                    NotificacionUserConfig::query()
+                        ->where('user_id', $userId)
+                        ->where('tipo', $tipo)
+                        ->delete();
+                } else {
+                    NotificacionUserConfig::updateOrCreate(
+                        [
+                            'user_id' => $userId,
+                            'tipo' => $tipo,
+                        ],
+                        [
+                            'habilitado' => (bool) $habilitado,
+                        ]
+                    );
+                }
             }
         });
+    }
+
+    /**
+     * Elimina todos los overrides explícitos de un usuario para que herede su rol.
+     */
+    public function eliminarOverridesUsuario(int $userId): void
+    {
+        NotificacionUserConfig::query()
+            ->where('user_id', $userId)
+            ->delete();
     }
 }

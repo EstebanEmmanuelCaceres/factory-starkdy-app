@@ -23,7 +23,7 @@ class ActualizarNotificacionConfigRequest extends FormRequest
     {
         return [
             'config' => 'required|array|min:1',
-            'config.*' => 'boolean',
+            'config.*' => 'nullable|boolean',
         ];
     }
 
@@ -61,7 +61,7 @@ class ActualizarNotificacionConfigRequest extends FormRequest
     }
 
     /**
-     * @return array<string, bool>
+     * @return array<string, bool|null>
      */
     public function configuracionNormalizada(): array
     {
@@ -69,7 +69,9 @@ class ActualizarNotificacionConfigRequest extends FormRequest
         $normalizada = [];
 
         foreach ($config as $tipo => $valor) {
-            $normalizada[(string) $tipo] = filter_var($valor, FILTER_VALIDATE_BOOLEAN);
+            $normalizada[(string) $tipo] = $valor === null
+                ? null
+                : filter_var($valor, FILTER_VALIDATE_BOOLEAN);
         }
 
         return $normalizada;

@@ -8,6 +8,7 @@ import {
   fetchNoLeidasInfo,
   fetchNotificaciones,
   formatTiempoRelativo,
+  getNotificacionTipoUi,
   marcarNotificacionLeida,
   marcarTodasNotificacionesLeidas,
   NOTIFICACIONES_UPDATED_EVENT,
@@ -230,7 +231,7 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
                   router.push('/dashboard/notificaciones?tab=configuracion')
                 }}
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-white transition"
-                title="Configurar notificaciones por usuario"
+                title="Configurar notificaciones por rol y usuario"
               >
                 <svg
                   width="13"
@@ -264,7 +265,7 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
               </div>
             ) : (
               items.map((item) => {
-                const isCobro = item.tipo === 'cobro_registrado' || item.entidad_tipo === 'pago'
+                const ui = getNotificacionTipoUi(item.tipo, item.entidad_tipo)
                 return (
                   <button
                     key={item.id}
@@ -275,13 +276,10 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
                     }`}
                   >
                     <span
-                      className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0 border ${
-                        isCobro
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                          : 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-                      }`}
+                      className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0 border ${ui.iconContainerClass}`}
+                      title={ui.label}
                     >
-                      {isCobro ? '💵' : '📦'}
+                      {ui.icon}
                     </span>
 
                     <div className="min-w-0 flex-1">
@@ -300,9 +298,16 @@ export default function NotificacionesBell({ user, pageTitle }: NotificacionesBe
                       <p className="text-[11px] text-slate-400 line-clamp-2 mt-0.5 leading-snug">
                         {item.mensaje}
                       </p>
-                      <span className="text-[10px] text-slate-500 mt-1 block">
-                        {formatTiempoRelativo(item.created_at)}
-                      </span>
+                      <div className="mt-1 flex items-center gap-2">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${ui.badgeClass}`}
+                        >
+                          {ui.label}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          {formatTiempoRelativo(item.created_at)}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 )

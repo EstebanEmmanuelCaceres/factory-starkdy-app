@@ -624,6 +624,8 @@ class PedidoController extends Controller
 
         // Solo dispara notificación de pedido creado (aunque haya incluido pago inicial)
         $this->notificacionService->notificarPedidoCreado($pedido, Auth::id());
+        // Notifica al vendedor asignado si otra persona cargó la venta por él
+        $this->notificacionService->notificarVentaAsignada($pedido, Auth::id());
 
         return response()->json([
             'status' => 'success',
@@ -859,9 +861,10 @@ class PedidoController extends Controller
             );
         }
         $pedido->update($updateData);
+        $cambioVendedor = $pedido->wasChanged('user_id');
 
         // Los cobros del pedido pasan al nuevo vendedor (después se puede ajustar alguno puntual desde Cobros)
-        if ($pedido->wasChanged('user_id')) {
+        if ($cambioVendedor) {
             $pedido->pagos()->update(['vendedor_id' => $pedido->user_id]);
         }
 
@@ -875,6 +878,10 @@ class PedidoController extends Controller
         $pedido->load(['cliente', 'user', 'productos', 'pago', 'pagos', 'ultimoEstado']);
         $this->adjuntarProgreso(collect([$pedido]));
         $this->adjuntarEtapasActivas(collect([$pedido]));
+
+        if ($cambioVendedor) {
+            $this->notificacionService->notificarVentaAsignada($pedido, Auth::id());
+        }
 
         return response()->json([
             'status' => 'success',
@@ -1020,6 +1027,8 @@ class PedidoController extends Controller
             'cuerpo' => 'nullable|required_without:imagenes|string|max:1000',
             'imagenes' => 'nullable|array|max:10',
             'imagenes.*' => 'image|mimes:jpeg,png,jpg,webp,gif|max:25600',
+            'mencionados' => 'nullable|array',
+            'mencionados.*' => 'integer|exists:users,id',
         ], [
             'cuerpo.required_without' => 'Escribí un comentario o adjuntá una imagen.',
             'imagenes.max' => 'Podés adjuntar hasta 10 imágenes por comentario.',
@@ -1058,6 +1067,14 @@ class PedidoController extends Controller
             return $comentario;
         });
 
+        $mencionadosIds = array_map('intval', (array) $request->input('mencionados', []));
+        $this->notificacionService->notificarComentarioMenciones(
+            $pedido,
+            $comentario,
+            $mencionadosIds,
+            Auth::id()
+        );
+
         return response()->json([
             'status' => 'success',
             'message' => 'Comentario agregado correctamente',
@@ -1081,6 +1098,8 @@ class PedidoController extends Controller
 
         $validator = Validator::make($request->all(), [
             'cuerpo' => 'required|string|max:1000',
+            'mencionados' => 'nullable|array',
+            'mencionados.*' => 'integer|exists:users,id',
         ]);
         if ($validator->fails()) {
             return response()->json([
@@ -1090,7 +1109,20 @@ class PedidoController extends Controller
             ], 422);
         }
 
+        $cuerpoPrevio = (string) $comentario->cuerpo;
         $comentario->update(['cuerpo' => $request->input('cuerpo')]);
+
+        $pedido = $comentario->pedido;
+        if ($pedido) {
+            $mencionadosIds = array_map('intval', (array) $request->input('mencionados', []));
+            $this->notificacionService->notificarComentarioMenciones(
+                $pedido,
+                $comentario,
+                $mencionadosIds,
+                Auth::id(),
+                $cuerpoPrevio
+            );
+        }
 
         return response()->json([
             'status' => 'success',
