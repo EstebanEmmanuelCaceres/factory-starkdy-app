@@ -1266,6 +1266,8 @@ function PedidosPageContent() {
 
   // Selección para acciones en lote: el encabezado marca o desmarca la página visible
   const isAdmin = currentUser?.role === 'admin'
+  // Solo operarios y administradores pueden iniciar/completar etapas desde la vista de pedidos
+  const canOperateStages = isOperario || isAdmin
   const idsPagina = displayedPedidos.map((p) => p.id)
   const paginaSeleccionada = idsPagina.length > 0 && idsPagina.every((id) => seleccionados.includes(id))
   const toggleSeleccion = (id: number) =>
@@ -1568,12 +1570,13 @@ function PedidosPageContent() {
 
                         {/* Estado / Etapa actual en fila completa para que no aplaste Empresa/Cliente */}
                         <div className="flex flex-wrap items-center gap-2 min-w-0 pt-2 border-t border-slate-800/70">
-                          {isOperario && pedido.estado === 'en_progreso' ? (
+                          {pedido.estado === 'en_progreso' ? (
                             <OperarioStagePopoverBadge
                               etapaActual={pedido.etapa_actual}
                               etapasActivas={pedido.etapas_activas}
                               productosCount={pedido.productos_count ?? pedido.productos?.length ?? 1}
                               compact
+                              canOperate={canOperateStages}
                               onActionCompleted={async (etapa, action) => {
                                 showNotification(
                                   action === 'start'
@@ -1867,11 +1870,12 @@ function PedidosPageContent() {
                                   Prioridad: Alta
                                 </span>
                               )}
-                              {isOperario && pedido.estado === 'en_progreso' ? (
+                              {pedido.estado === 'en_progreso' ? (
                                 <OperarioStagePopoverBadge
                                   etapaActual={pedido.etapa_actual}
                                   etapasActivas={pedido.etapas_activas}
                                   productosCount={pedido.productos_count ?? pedido.productos?.length ?? 1}
+                                  canOperate={canOperateStages}
                                   onActionCompleted={async (etapa, action) => {
                                     showNotification(
                                       action === 'start'

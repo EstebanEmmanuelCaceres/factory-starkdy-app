@@ -91,8 +91,8 @@ class PedidoController extends Controller
         /** @var User|null $currentUser */
         $currentUser = auth()->user();
         $esOperario = $currentUser !== null && $currentUser->isOperator();
-        $esAdminOEncargado = $currentUser !== null && $currentUser->isAdminOrEncargado();
-        $userCategoryIds = ($currentUser && !$esAdminOEncargado)
+        $esAdmin = $currentUser !== null && $currentUser->isAdmin();
+        $userCategoryIds = $esOperario
             ? $currentUser->categorias()->pluck('categorias.id')->map(fn($id) => (int) $id)->all()
             : [];
 
@@ -134,13 +134,13 @@ class PedidoController extends Controller
 
         $tareasPorPedido = $tareasActivas->groupBy('pedido_id');
 
-        $pedidos->each(function (Pedido $pedido) use ($tareasPorPedido, $categoriasPorEtapa, $currentUser, $esOperario, $esAdminOEncargado, $userCategoryIds) {
+        $pedidos->each(function (Pedido $pedido) use ($tareasPorPedido, $categoriasPorEtapa, $currentUser, $esOperario, $esAdmin, $userCategoryIds) {
             $productosCount = $pedido->relationLoaded('productos')
                 ? $pedido->productos->unique('id')->count()
                 : $pedido->productos()->distinct('productos.id')->count('productos.id');
 
             $activas = $tareasPorPedido->get($pedido->id, collect())
-                ->map(function ($t) use ($categoriasPorEtapa, $currentUser, $esOperario, $esAdminOEncargado, $userCategoryIds) {
+                ->map(function ($t) use ($categoriasPorEtapa, $currentUser, $esOperario, $esAdmin, $userCategoryIds) {
                     $cats = $categoriasPorEtapa->get($t->etapa_id, collect());
                     $catIds = $cats->pluck('id')->map(fn($id) => (int) $id)->all();
                     $primaryCat = $cats->first();
@@ -151,12 +151,12 @@ class PedidoController extends Controller
 
                     if (!$currentUser) {
                         $puedeOperar = false;
-                    } elseif ($esAdminOEncargado || $asignadaAMi) {
+                    } elseif ($esAdmin) {
                         $puedeOperar = true;
-                    } elseif (empty($userCategoryIds)) {
-                        $puedeOperar = $esOperario;
+                    } elseif ($esOperario) {
+                        $puedeOperar = $asignadaAMi || empty($userCategoryIds) || $coincideCategoria;
                     } else {
-                        $puedeOperar = $coincideCategoria;
+                        $puedeOperar = false;
                     }
 
                     return [

@@ -406,4 +406,87 @@ class OrigenYEtapaActualTest extends TestCase
             ->assertJsonPath('data.0.etapa_actual.nombre', 'Corte')
             ->assertJsonPath('data.0.etapa_actual.producto_nombre', 'Cartel Único');
     }
+
+    public function test_todos_los_roles_ven_etapa_actual_pero_solo_operario_y_admin_pueden_completarla(): void
+    {
+        $rolEncargado = Role::firstOrCreate(['slug' => 'encargado'], ['name' => 'Encargado']);
+        $rolDisenadora = Role::firstOrCreate(['slug' => 'disenadora'], ['name' => 'Diseñadora']);
+
+        $encargado = User::create([
+            'name' => 'Encargado',
+            'email' => 'encargado@example.com',
+            'password' => bcrypt('password'),
+            'role_id' => $rolEncargado->id,
+        ]);
+
+        $disenadora = User::create([
+            'name' => 'Diseñadora',
+            'email' => 'disenadora@example.com',
+            'password' => bcrypt('password'),
+            'role_id' => $rolDisenadora->id,
+        ]);
+
+        $producto = Producto::create(['nombre' => 'Letrero Corpóreo', 'precio' => 25000]);
+        $etapa1 = Etapa::create(['nombre' => 'Corte CNC']);
+        $etapa2 = Etapa::create(['nombre' => 'Pintura']);
+        $ep1 = EtapaProducto::create(['producto_id' => $producto->id, 'etapa_id' => $etapa1->id, 'orden' => 1]);
+        $ep2 = EtapaProducto::create(['producto_id' => $producto->id, 'etapa_id' => $etapa2->id, 'orden' => 2]);
+        DB::table('etapa_producto_dependencias')->insert([
+            'etapa_producto_id' => $ep2->id,
+            'depende_de_etapa_producto_id' => $ep1->id,
+        ]);
+
+        $pedido = Pedido::create([
+            'cliente_id' => $this->cliente->id,
+            'user_id' => $this->vendedor->id,
+            'codigo' => 'PED-ROLES-1',
+            'prioridad' => 'normal',
+            'estado' => 'en_progreso',
+            'fecha_entrega' => now()->addDays(5)->toDateString(),
+            'precio' => 25000,
+        ]);
+        $pedido->productos()->attach($producto->id, ['cantidad' => 1]);
+        $pedido->generarTareas();
+
+        // Todos los roles ven etapa_actual; solo admin y operario tienen puede_operar = true
+        foreach ([
+            [$this->vendedor, false],
+            [$encargado, false],
+            [$disenadora, false],
+            [$this->operario, true],
+            [$this->admin, true],
+        ] as [$user, $puedeOperarEsperado]) {
+            $this->actingAs($user)
+                ->getJson('/api/pedidos')
+                ->assertOk()
+                ->assertJsonPath('data.0.etapa_actual.nombre', 'Corte CNC')
+                ->assertJsonPath('data.0.etapa_actual.puede_operar', $puedeOperarEsperado);
+        }
+
+        $task1Id = ResponsableEtapa::where('pedido_id', $pedido->id)
+            ->where('etapa_producto_id', $ep1->id)
+            ->value('id');
+        $task2Id = ResponsableEtapa::where('pedido_id', $pedido->id)
+            ->where('etapa_producto_id', $ep2->id)
+            ->value('id');
+
+        // Vendedor, encargado y diseñadora reciben 403 al intentar completar una etapa
+        foreach ([$this->vendedor, $encargado, $disenadora] as $rolSinPermiso) {
+            $this->actingAs($rolSinPermiso)
+                ->postJson("/api/operario/tasks/{$task1Id}/complete")
+                ->assertStatus(403);
+        }
+
+        // Operario puede completar la etapa 1
+        $this->actingAs($this->operario)
+            ->postJson("/api/operario/tasks/{$task1Id}/complete")
+            ->assertOk()
+            ->assertJsonPath('data.task.estado', 'completado');
+
+        // Admin puede completar la etapa 2
+        $this->actingAs($this->admin)
+            ->postJson("/api/operario/tasks/{$task2Id}/complete")
+            ->assertOk()
+            ->assertJsonPath('data.task.estado', 'completado');
+    }
 }

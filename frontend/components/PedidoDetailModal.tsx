@@ -292,8 +292,8 @@ export default function PedidoDetailModal({
   const isAuthorizedRole = !userRole || ['admin', 'encargado', 'vendedor'].includes(userRole)
   const canManagePayments = !userRole || ['admin', 'vendedor'].includes(userRole)
   const canViewFinancials = !isOperario && !isEncargado && userRole !== 'disenadora' && userRole !== 'disenador'
-  // Operarios y administradores/encargados pueden accionar etapas; los vendedores solo ven el estado
-  const canManageStages = !isVendedor
+  // Solo operarios y administradores pueden iniciar, completar o revertir etapas
+  const canManageStages = isOperario || isAdmin
   // Admin o el vendedor dueño del pedido pueden corregir canal y campaña de atribución
   const canEditAtribucion = Boolean(
     isAdmin || (isVendedor && storedUser?.id !== undefined && currentPedido?.user_id === storedUser.id)
