@@ -246,7 +246,16 @@ class OperarioTaskController extends Controller
      */
     public function complete(Request $request, $id): JsonResponse
     {
+        /** @var User|null $user */
         $user = Auth::user();
+
+        if (!$user || (!$user->isAdmin() && !$user->isOperator())) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Solo los operarios y administradores pueden completar etapas'
+            ], 403);
+        }
+
         $task = ResponsableEtapa::find($id);
 
         if (!$task) {

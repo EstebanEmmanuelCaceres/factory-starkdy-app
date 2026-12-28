@@ -59,3 +59,9 @@ Schedule::command('mercadolibre:renovar-token')
         && config('services.mercadolibre.client_secret')
         && Schema::hasTable('mercadolibre_cuentas')
         && MercadoLibreCuenta::activas()->exists());
+
+// Aviso diario de pedidos activos próximos a su fecha de entrega
+Schedule::command('notificaciones:vencimientos')
+    ->dailyAt('08:30')
+    ->timezone('America/Argentina/Buenos_Aires')
+    ->withoutOverlapping(15);

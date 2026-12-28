@@ -94,9 +94,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('mercadolibre/auth-url', [MercadoLibreOAuthController::class, 'authUrl']);
         Route::delete('mercadolibre/desconectar', [MercadoLibreOAuthController::class, 'desconectar']);
 
-        // Configuración de notificaciones por usuario (solo admin)
+        // Configuración de notificaciones por rol y por usuario (solo admin)
         Route::get('notificaciones/configuracion', [NotificacionConfigController::class, 'index']);
+        Route::patch('notificaciones/configuracion/roles/{role}', [NotificacionConfigController::class, 'updateRol']);
         Route::patch('notificaciones/configuracion/usuarios/{user}', [NotificacionConfigController::class, 'updateUsuario']);
+        Route::delete('notificaciones/configuracion/usuarios/{user}/overrides', [NotificacionConfigController::class, 'resetOverridesUsuario']);
     });
 
     // ── Módulos de fábrica ──────────────────────────────

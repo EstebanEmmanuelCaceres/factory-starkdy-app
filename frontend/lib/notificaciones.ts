@@ -1,6 +1,71 @@
 import api from './api'
 
-export type TipoNotificacion = 'pedido_creado' | 'cobro_registrado' | string
+export type TipoNotificacion =
+  | 'pedido_creado'
+  | 'cobro_registrado'
+  | 'venta_asignada'
+  | 'vencimiento_proximo'
+  | 'comentario_mencion'
+  | string
+
+export interface NotificacionTipoUiMeta {
+  label: string
+  icon: string
+  iconContainerClass: string
+  badgeClass: string
+  actionLabel: string
+}
+
+const NOTIFICACION_TIPO_UI_MAP: Record<string, NotificacionTipoUiMeta> = {
+  pedido_creado: {
+    label: 'Nuevo pedido',
+    icon: '📦',
+    iconContainerClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+    badgeClass: 'bg-blue-500/15 text-blue-300 border-blue-500/25',
+    actionLabel: 'Ver pedido',
+  },
+  cobro_registrado: {
+    label: 'Nuevo cobro',
+    icon: '💵',
+    iconContainerClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25',
+    actionLabel: 'Ver cobro',
+  },
+  venta_asignada: {
+    label: 'Venta asignada',
+    icon: '🤝',
+    iconContainerClass: 'bg-violet-500/10 text-violet-400 border-violet-500/20',
+    badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/25',
+    actionLabel: 'Ver pedido',
+  },
+  vencimiento_proximo: {
+    label: 'Vencimiento próximo',
+    icon: '⏰',
+    iconContainerClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/25',
+    actionLabel: 'Ver pedido',
+  },
+  comentario_mencion: {
+    label: 'Mención',
+    icon: '💬',
+    iconContainerClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
+    badgeClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/25',
+    actionLabel: 'Ver pedido',
+  },
+}
+
+export function getNotificacionTipoUi(
+  tipo: TipoNotificacion,
+  entidadTipo?: string | null
+): NotificacionTipoUiMeta {
+  if (NOTIFICACION_TIPO_UI_MAP[tipo]) {
+    return NOTIFICACION_TIPO_UI_MAP[tipo]
+  }
+  if (entidadTipo === 'pago') {
+    return NOTIFICACION_TIPO_UI_MAP.cobro_registrado
+  }
+  return NOTIFICACION_TIPO_UI_MAP.pedido_creado
+}
 
 export interface NotificacionActor {
   id: number
@@ -12,11 +77,15 @@ export interface NotificacionMetadata {
   pedido_codigo?: string
   pago_id?: number
   cobro_id?: number
+  empresa_nombre?: string
   cliente_nombre?: string
   monto?: number
   medio_pago?: string
   tipo_cobro?: string
   origen?: string
+  comentario_id?: number
+  extracto?: string
+  fecha_entrega?: string
   [key: string]: unknown
 }
 
@@ -41,6 +110,13 @@ export interface NotificacionTipoConfig {
   descripcion: string
 }
 
+export interface NotificacionRolConfig {
+  id: number
+  name: string
+  slug: string
+  config: Record<string, boolean>
+}
+
 export interface NotificacionUsuarioConfig {
   id: number
   name: string
@@ -51,10 +127,12 @@ export interface NotificacionUsuarioConfig {
     slug: string
   } | null
   config: Record<string, boolean>
+  overrides?: Record<string, boolean>
 }
 
 export interface NotificacionesConfigResponse {
   tipos: NotificacionTipoConfig[]
+  roles: NotificacionRolConfig[]
   usuarios: NotificacionUsuarioConfig[]
 }
 
@@ -85,7 +163,12 @@ export function getNotificacionCobroId(item: NotificacionItem): number | null {
 }
 
 export function getNotificacionPedidoId(item: NotificacionItem): number | null {
-  const isPedido = item.tipo === 'pedido_creado' || item.entidad_tipo === 'pedido'
+  const isPedido =
+    item.entidad_tipo === 'pedido' ||
+    item.tipo === 'pedido_creado' ||
+    item.tipo === 'venta_asignada' ||
+    item.tipo === 'vencimiento_proximo' ||
+    item.tipo === 'comentario_mencion'
   if (!isPedido) return null
   const raw = item.metadata?.pedido_id ?? item.entidad_id
   const parsed = Number(raw)
@@ -166,19 +249,43 @@ export async function fetchNotificacionesConfig(): Promise<NotificacionesConfigR
   }>('/admin/notificaciones/configuracion')
   return {
     tipos: data.data?.tipos ?? [],
+    roles: data.data?.roles ?? [],
     usuarios: data.data?.usuarios ?? [],
   }
 }
 
+export async function updateRolNotificacionesConfig(
+  roleId: number,
+  config: Record<string, boolean>
+): Promise<NotificacionRolConfig> {
+  const { data } = await api.patch<{
+    status: string
+    message?: string
+    data: NotificacionRolConfig
+  }>(`/admin/notificaciones/configuracion/roles/${roleId}`, { config })
+  return data.data
+}
+
 export async function updateUsuarioNotificacionesConfig(
   userId: number,
-  config: Record<string, boolean>
+  config: Record<string, boolean | null>
 ): Promise<NotificacionUsuarioConfig> {
   const { data } = await api.patch<{
     status: string
     message?: string
     data: NotificacionUsuarioConfig
   }>(`/admin/notificaciones/configuracion/usuarios/${userId}`, { config })
+  return data.data
+}
+
+export async function resetUsuarioNotificacionesOverrides(
+  userId: number
+): Promise<NotificacionUsuarioConfig> {
+  const { data } = await api.delete<{
+    status: string
+    message?: string
+    data: NotificacionUsuarioConfig
+  }>(`/admin/notificaciones/configuracion/usuarios/${userId}/overrides`)
   return data.data
 }
 

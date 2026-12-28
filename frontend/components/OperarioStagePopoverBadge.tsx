@@ -11,7 +11,8 @@ interface OperarioStagePopoverBadgeProps {
   etapasActivas?: EtapaActualPedido[]
   productosCount?: number
   compact?: boolean
-  onActionCompleted: (etapa: EtapaActualPedido, action: 'start' | 'complete') => void | Promise<void>
+  canOperate?: boolean
+  onActionCompleted?: (etapa: EtapaActualPedido, action: 'start' | 'complete') => void | Promise<void>
 }
 
 export default function OperarioStagePopoverBadge({
@@ -19,6 +20,7 @@ export default function OperarioStagePopoverBadge({
   etapasActivas,
   productosCount = 1,
   compact = false,
+  canOperate = true,
   onActionCompleted,
 }: OperarioStagePopoverBadgeProps) {
   const isMultiProduct = productosCount > 1
@@ -89,6 +91,7 @@ export default function OperarioStagePopoverBadge({
   }, [openStageId])
 
   const handleToggle = (e: React.MouseEvent, stageId: number) => {
+    if (!canOperate) return
     e.stopPropagation()
     setErrorMsg('')
     setOpenStageId((prev) => (prev === stageId ? null : stageId))
@@ -96,13 +99,13 @@ export default function OperarioStagePopoverBadge({
 
   const handleStart = async (e: React.MouseEvent, stage: EtapaActualPedido) => {
     e.stopPropagation()
-    if (submittingAction) return
+    if (!canOperate || submittingAction) return
     setSubmittingAction('start')
     setErrorMsg('')
     try {
       await startOperarioTask(stage.id)
       setOpenStageId(null)
-      await onActionCompleted(stage, 'start')
+      await onActionCompleted?.(stage, 'start')
     } catch (err: unknown) {
       const apiMsg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
@@ -115,13 +118,13 @@ export default function OperarioStagePopoverBadge({
 
   const handleComplete = async (e: React.MouseEvent, stage: EtapaActualPedido) => {
     e.stopPropagation()
-    if (submittingAction) return
+    if (!canOperate || submittingAction) return
     setSubmittingAction('complete')
     setErrorMsg('')
     try {
       await completeOperarioTask(stage.id)
       setOpenStageId(null)
-      await onActionCompleted(stage, 'complete')
+      await onActionCompleted?.(stage, 'complete')
     } catch (err: unknown) {
       const apiMsg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
@@ -136,7 +139,10 @@ export default function OperarioStagePopoverBadge({
   const canStartOpenStage = openStage ? openStage.puede_operar !== false : false
 
   return (
-    <div className="inline-flex max-w-full min-w-0 items-start gap-1.5" data-prevent-row-click="true">
+    <div
+      className="inline-flex max-w-full min-w-0 items-start gap-1.5"
+      data-prevent-row-click={canOperate ? 'true' : undefined}
+    >
       {/* Ícono estático de "En Progreso" en lugar del badge de texto */}
       <span
         className={`inline-flex items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/15 text-amber-400 shrink-0 ${
@@ -148,13 +154,86 @@ export default function OperarioStagePopoverBadge({
         <ArrowRight className={compact ? 'size-3' : 'size-3.5'} aria-hidden="true" />
       </span>
 
-      {/* Badge(s) interactivos con la etapa actual */}
+      {/* Badge(s) con la etapa actual (interactivos solo para operarios y admin) */}
       {visibleStages.length > 0 && (
         <div className="flex min-w-0 max-w-full flex-col items-start gap-1.5">
           {visibleStages.map((stage) => {
             const isStageInProgress = stage.estado === 'en_progreso'
             const isThisOpen = openStageId === stage.id
             const showProductLabel = isMultiProduct && Boolean(stage.producto_nombre)
+
+            const pillSizeClass = showProductLabel
+              ? compact
+                ? 'gap-2 rounded-xl px-2.5 py-1.5 text-[11px] max-w-[230px]'
+                : 'gap-2 rounded-xl px-3 py-1.5 text-xs max-w-[205px]'
+              : compact
+                ? 'gap-1.5 rounded-full px-2.5 py-0.5 text-[10px]'
+                : 'gap-1.5 rounded-full px-3 py-1 text-xs'
+
+            const pillColorClass = isStageInProgress
+              ? canOperate
+                ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25'
+                : 'border-blue-500/40 bg-blue-500/15 text-blue-300'
+              : canOperate
+                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+
+            const pillContent = showProductLabel ? (
+              <>
+                <div className="min-w-0 flex-1 flex flex-col leading-tight">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 font-bold tracking-wide">
+                    <span
+                      className={`size-1.5 rounded-full shrink-0 ${
+                        isStageInProgress ? 'bg-blue-400' : 'bg-amber-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{stage.nombre}</span>
+                  </span>
+                  <span className="truncate pl-3 text-[10px] font-medium opacity-80 mt-0.5">
+                    {stage.producto_nombre}
+                  </span>
+                </div>
+                {canOperate && (
+                  <ChevronDown
+                    className={`size-3.5 shrink-0 opacity-80 transition-transform ${isThisOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <span
+                  className={`size-1.5 rounded-full shrink-0 ${
+                    isStageInProgress ? 'bg-blue-400' : 'bg-amber-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="max-w-[140px] truncate font-bold tracking-wide">{stage.nombre}</span>
+                {canOperate && (
+                  <ChevronDown
+                    className={`size-3 shrink-0 transition-transform ${isThisOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                )}
+              </>
+            )
+
+            if (!canOperate) {
+              return (
+                <span
+                  key={stage.id}
+                  title={
+                    showProductLabel
+                      ? `Etapa actual: ${stage.nombre} (${stage.producto_nombre})`
+                      : `Etapa actual: ${stage.nombre}`
+                  }
+                  className={`inline-flex max-w-full items-center border text-left ${pillSizeClass} ${pillColorClass}`}
+                >
+                  {pillContent}
+                </span>
+              )
+            }
 
             return (
               <button
@@ -172,56 +251,9 @@ export default function OperarioStagePopoverBadge({
                     ? `Etapa: ${stage.nombre} (${stage.producto_nombre}). Clic para gestionar etapa`
                     : `Etapa actual: ${stage.nombre}. Clic para gestionar etapa`
                 }
-                className={`inline-flex max-w-full items-center border text-left transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                  showProductLabel
-                    ? compact
-                      ? 'gap-2 rounded-xl px-2.5 py-1.5 text-[11px] max-w-[230px]'
-                      : 'gap-2 rounded-xl px-3 py-1.5 text-xs max-w-[205px]'
-                    : compact
-                      ? 'gap-1.5 rounded-full px-2.5 py-0.5 text-[10px]'
-                      : 'gap-1.5 rounded-full px-3 py-1 text-xs'
-                } ${
-                  isStageInProgress
-                    ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25'
-                    : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                }`}
+                className={`inline-flex max-w-full items-center border text-left transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${pillSizeClass} ${pillColorClass}`}
               >
-                {showProductLabel ? (
-                  <>
-                    <div className="min-w-0 flex-1 flex flex-col leading-tight">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 font-bold tracking-wide">
-                        <span
-                          className={`size-1.5 rounded-full shrink-0 ${
-                            isStageInProgress ? 'bg-blue-400' : 'bg-amber-400'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{stage.nombre}</span>
-                      </span>
-                      <span className="truncate pl-3 text-[10px] font-medium opacity-80 mt-0.5">
-                        {stage.producto_nombre}
-                      </span>
-                    </div>
-                    <ChevronDown
-                      className={`size-3.5 shrink-0 opacity-80 transition-transform ${isThisOpen ? 'rotate-180' : ''}`}
-                      aria-hidden="true"
-                    />
-                  </>
-                ) : (
-                  <>
-                    <span
-                      className={`size-1.5 rounded-full shrink-0 ${
-                        isStageInProgress ? 'bg-blue-400' : 'bg-amber-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className="max-w-[140px] truncate font-bold tracking-wide">{stage.nombre}</span>
-                    <ChevronDown
-                      className={`size-3 shrink-0 transition-transform ${isThisOpen ? 'rotate-180' : ''}`}
-                      aria-hidden="true"
-                    />
-                  </>
-                )}
+                {pillContent}
               </button>
             )
           })}
@@ -229,7 +261,8 @@ export default function OperarioStagePopoverBadge({
       )}
 
       {/* Popover / tooltip flotante con botones "Iniciar etapa" y "Completar etapa" */}
-      {openStage &&
+      {canOperate &&
+        openStage &&
         coords &&
         typeof document !== 'undefined' &&
         createPortal(
